@@ -229,9 +229,142 @@ migration, offline.
 
 ### Risk accepted for the disposable target
 
-Each `ADD CONSTRAINT … CHECK` and each pre-validation query takes an ACCESS
-EXCLUSIVE lock and scans its table, without `NOT VALID`. This is trivial on the
+Each `ADD CONSTRAINT … CHECK` takes an ACCESS EXCLUSIVE lock and scans its table,
+without `NOT VALID`. The pre-validation SELECTs take only ACCESS SHARE. All locks
+are held until `COMMIT`. `statement_timeout` applies per statement, so a failure
+rolls back the whole migration. This is trivial on the
 empty `sportstats_test` and is bounded by the wait limits.
 
 **Next:** phase 4, offline. It updates the PG17 contract to the new head and gets a
 security review of the input validation and of the contract diff.
+
+## Phase 4 record, 2026-12-10 (offline)
+
+### SQL review (Tech Lead)
+
+The script `20261028125731-to-20261210212551.sql` (`ac0c4138…a791`) is one
+transaction:
+
+1. `SET LOCAL` wait limits
+2. a static `DO $f3$` block: `IF EXISTS`/`RAISE` with constant, value-free
+   messages and no dynamic SQL
+3. 47 `ADD CONSTRAINT … CHECK`
+4. the history insert
+5. `COMMIT`
+
+Quoted column names keep their case. NOT NULL columns cannot bypass pre-validation
+through NULL. One gap found: `octet_length` counts bytes in the server encoding,
+so the contract now asserts a UTF8 database (check 21).
+
+### Contract
+
+**File:** `docs/sql/recent-form-f3-pg17-catalog-contract.sql`, written by the
+database-engineer. The 4D contract (`017194d6…48a1`) is unchanged.
+
+**What it certifies:**
+
+- 5 history rows
+- 75 checks, each with a pinned definition (28 captured in 4D + 47 predicted)
+- the 4D objects otherwise unchanged
+- check 20 `byte_bounds_exact`: the 47 checks are on the right table and the one
+  right column, validated, and no other `CK_%_bytes` exists
+- check 21 `database_encoding_utf8`
+
+**Tech Lead fixes after the security review:**
+
+- OVERALL also requires `count(*) = 22` (L1).
+- The wrapper adds `SET LOCAL standard_conforming_strings = on` (I8).
+
+**Final SHA-256:** `1c61b045a10cfd4ee32b46fe4b106dd18d12aca6072a72a29f84fa2a9bdc6445`
+
+### Security review: GO on all three parts
+
+| Part | Verdict |
+| --- | --- |
+| Input validation (`9c8297b`) | GO |
+| Migration and script (`b14cdc7`, hash verified) | GO |
+| Contract | GO for its first run in phase 5 |
+
+There were no Critical, High or Medium findings.
+
+**Low findings:**
+
+| Finding | Resolution |
+| --- | --- |
+| L1: OVERALL row count | Fixed |
+| L2: a captured definition could carry a wrong bound | Sign-off rule below |
+| L3: lock profile | Accepted for the empty target. Use `NOT VALID` + `VALIDATE` if the target is ever populated. The plan wording is corrected. |
+
+**Info findings:**
+
+- Lone surrogates are safe: Npgsql and PostgreSQL either reject them or store
+  U+FFFD, which is counted equally.
+- Every write path to the 47 columns is guarded.
+- Unqualified `octet_length` is search_path-safe.
+- Checks 20 and 21 have no false-PASS path.
+
+### Phase 5 sign-off rules
+
+1. **Capture and compare (L2).** Row 90 is captured on the first run, preferably
+   with a separate query or `\x` (I10). A captured `_bytes` definition may differ
+   from the prediction **only in deparse form** (parentheses, whitespace,
+   qualification). Every bound N must equal the value in the reviewed script and
+   in `TextByteBounds`. Any other difference is a NO-GO to investigate, never
+   pasted in.
+2. **Contract changes.** Any contract change after the capture gets a new SHA-256,
+   a security re-review and a read-only rerun, as in 4D §11.
+
+**Next:** phase 5. Apply the reviewed script to `sportstats-pg-test` /
+`sportstats_test`, then run the contract read-only. **Needs separate user
+approval.**
+
+## Phase 5 record, 2026-12-10 (target apply and certification)
+
+**Approval:** the user approved pushing the branch and starting phase 5. The branch
+`phase/complete-standings` is pushed to `origin`, up to `b14cdc7`.
+
+**Target:** container `sportstats-pg-test` (postgres:17, 17.11), database
+`sportstats_test`.
+
+### Steps
+
+1. **Read-only pre-check:** PASS.
+   - Encoding is UTF8 and the server is not in recovery.
+   - History has exactly the 4 reviewed migrations (head `20261028125731`).
+   - There are 0 `CK_%_bytes` constraints.
+   - All 14 affected tables have 0 rows.
+2. **Apply.**
+   - The script's hash was verified: `ac0c4138…a791`, and `49b3d857…d973` after
+     stripping the 3-byte BOM.
+   - Run with `psql -X -q -v ON_ERROR_STOP=1`, without `-1`. The script holds its
+     own single transaction.
+   - Exit code 0.
+3. **Contract run.**
+   - Contract `1c61b045a10cfd4ee32b46fe4b106dd18d12aca6072a72a29f84fa2a9bdc6445`
+     ran read-only, using the documented wrapper (including
+     `standard_conforming_strings = on`) and ROLLBACK.
+   - Checks 1–21 are all true, and OVERALL is **PASS** (22 rows).
+   - History is exactly 5 rows (head `20261210212551_IndexedTextByteBounds`). There
+     are 75 validated checks and 47 byte checks, each on its one column. The
+     database is UTF8.
+4. **Capture-and-compare (L2 rule).**
+   - Check 19 passed, so all 47 predicted `pg_get_constraintdef` texts equal the
+     captured PG17 output exactly. No contract change is needed.
+   - Separately, the 47 captured `_bytes` definitions were parsed: 0 unparseable.
+     Their (table, column, form, bound) equal the reviewed 47-entry list.
+
+### Evidence (scratch, not committed)
+
+| File | SHA-256 |
+| --- | --- |
+| Contract output | `e4347d779b26e62a4f5569482967e6668e409f55c13aabb605aff3b36a7520ec` |
+| Captured `_bytes` definitions | `07ff40b7b4f25a380ccb85e5b851515d216c603887c488265840945e806131d8` |
+
+### Result
+
+The target is certified at the F3 head. F3 (index text bounds) is complete through
+phase 5.
+
+**Optional phase 6:** a synthetic probe that inserts over-bound values in a
+rolled-back transaction. It needs separate approval, and it would need fixture
+data in the FK-dependent tables.
