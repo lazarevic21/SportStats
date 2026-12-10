@@ -19,7 +19,7 @@ public sealed class ExternalIdentityUniquenessMigrationTests
     ];
 
     [Fact]
-    public void ModelEnforcesExactScopedIdentityAndRetainsLegacyIndexes()
+    public void CanonicalMigrationSnapshotPreservesExistingScopedIdentityAndLegacyIndexes()
     {
         using var context = new SportStatsDesignTimeDbContextFactory().CreateDbContext([]);
         foreach (var (schema, table) in Tables)
@@ -32,6 +32,15 @@ public sealed class ExternalIdentityUniquenessMigrationTests
             Assert.Contains(indexes, i => !i.IsUnique && i.GetDatabaseName()!.StartsWith("IX_", StringComparison.Ordinal));
         }
         Assert.False(context.Database.HasPendingModelChanges());
+        var snapshot = context.GetService<IMigrationsAssembly>().ModelSnapshot!.Model;
+        foreach (var (schema, table) in Tables)
+        {
+            var entity = Assert.Single(snapshot.GetEntityTypes(), e => e.GetSchema() == schema && e.GetTableName() == table);
+            Assert.Contains(entity.GetIndexes(), i => i.IsUnique && i.Properties.Select(p => p.Name).SequenceEqual(IdentityColumns)
+                && i.GetDatabaseName() == $"UX_{table}_identity");
+        }
+        Assert.Contains(snapshot.GetEntityTypes(), e => e.GetTableName() == "match_versions");
+        Assert.Contains(context.Model.GetEntityTypes(), e => e.GetTableName() == "match_versions");
     }
 
     [Fact]

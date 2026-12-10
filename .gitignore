@@ -40,6 +40,8 @@ pnpm-debug.log*
 
 # Local database volumes, dumps, and provider captures
 .local/
+# Legacy documented provider-artifact destination; never stage observations.
+/observations/
 **/pgdata/
 *.dump
 *.backup

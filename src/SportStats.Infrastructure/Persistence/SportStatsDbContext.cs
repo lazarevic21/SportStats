@@ -18,9 +18,15 @@ public sealed class SportStatsDbContext(DbContextOptions<SportStatsDbContext> op
     public DbSet<SeasonExternalIdentity> SeasonExternalIdentities => Set<SeasonExternalIdentity>();
     public DbSet<FootballTeamExternalIdentity> FootballTeamExternalIdentities => Set<FootballTeamExternalIdentity>();
     public DbSet<FootballMatchExternalIdentity> FootballMatchExternalIdentities => Set<FootballMatchExternalIdentity>();
+    public DbSet<FootballIngestionBatch> FootballIngestionBatches => Set<FootballIngestionBatch>();
+    public DbSet<FootballMatchVersion> FootballMatchVersions => Set<FootballMatchVersion>();
+    public DbSet<FootballSeasonIngestionState> FootballSeasonIngestionStates => Set<FootballSeasonIngestionState>();
+    public DbSet<FootballCoverageCheckpoint> FootballCoverageCheckpoints => Set<FootballCoverageCheckpoint>();
+    public DbSet<FootballCheckpointMatch> FootballCheckpointMatches => Set<FootballCheckpointMatch>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(SportStatsDbContext).Assembly);
+        CanonicalPersistenceConfiguration.Configure(modelBuilder);
     }
 }

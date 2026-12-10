@@ -81,6 +81,9 @@ internal sealed class FootballStandingSnapshotConfiguration : IEntityTypeConfigu
         b.ToTable("standing_snapshots", "football"); b.HasKey(x => x.Id); b.Property(x => x.Id).ValueGeneratedNever();
         b.HasAlternateKey(x => new { x.Id, x.SeasonId });
         b.Property(x => x.ProviderKey).IsRequired(); b.Property(x => x.TableType).IsRequired(); b.Property(x => x.Scope).IsRequired();
+        b.Property(x => x.Stage).IsRequired(false); b.Property(x => x.Group).IsRequired(false);
+        b.Property(x => x.ProviderCompetitionId).IsRequired(false); b.Property(x => x.ProviderSeasonId).IsRequired(false);
+        b.Property(x => x.QueryYear).IsRequired(false);
         b.Property(x => x.RetrievedAtUtc).HasColumnType("timestamp with time zone");
         b.HasOne(x => x.Season).WithMany().HasForeignKey(x => x.SeasonId).OnDelete(DeleteBehavior.Restrict);
         b.HasIndex(x => new { x.SeasonId, x.ProviderKey, x.TableType, x.Scope, x.RetrievedAtUtc });
@@ -91,6 +94,11 @@ internal sealed class FootballStandingRowConfiguration : IEntityTypeConfiguratio
     public void Configure(EntityTypeBuilder<FootballStandingRow> b)
     {
         b.ToTable("standing_rows", "football"); b.HasKey(x => new { x.SnapshotId, x.TeamId });
+        b.Property(x => x.Played).IsRequired(false); b.Property(x => x.Wins).IsRequired(false);
+        b.Property(x => x.Draws).IsRequired(false); b.Property(x => x.Losses).IsRequired(false);
+        b.Property(x => x.GoalsFor).IsRequired(false); b.Property(x => x.GoalsAgainst).IsRequired(false);
+        b.Property(x => x.GoalDifference).IsRequired(false); b.Property(x => x.Points).IsRequired(false);
+        b.HasIndex(x => new { x.SnapshotId, x.Position, x.TeamId });
         b.HasOne(x => x.Snapshot).WithMany().HasForeignKey(x => new { x.SnapshotId, x.SeasonId }).HasPrincipalKey(x => new { x.Id, x.SeasonId }).OnDelete(DeleteBehavior.Cascade);
         b.HasOne<FootballSeasonTeam>().WithMany().HasForeignKey(x => new { x.SeasonId, x.TeamId }).OnDelete(DeleteBehavior.Restrict);
         b.HasOne(x => x.Team).WithMany().HasForeignKey(x => x.TeamId).OnDelete(DeleteBehavior.Restrict);

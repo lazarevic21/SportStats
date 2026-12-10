@@ -58,7 +58,11 @@ public sealed class StandingsReaderTests
         Assert.Contains("football.standing_snapshots", sql);
         Assert.Contains("football.standing_rows", sql);
         Assert.Contains("football.teams", sql);
-        Assert.DoesNotContain("platform.seasons", sql);
+        Assert.Contains("platform.seasons", sql);
+        Assert.Contains("football-data.org", sql);
+        Assert.Contains("REGULAR_SEASON", sql);
+        Assert.Contains("2502", sql);
+        Assert.DoesNotContain("football.matches", sql);
         Assert.DoesNotContain("season_teams", sql);
         Assert.Contains(seasonId.ToString(), sql);
         Assert.Contains("LATERAL", sql);
@@ -67,7 +71,7 @@ public sealed class StandingsReaderTests
         Assert.True(snapshotLimit.Success);
         Assert.Contains($"-- {snapshotLimit.Groups[1].Value}='1'", sql);
         Assert.True(snapshotLimit.Index < sql.IndexOf("LEFT JOIN LATERAL", StringComparison.Ordinal));
-        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(sql, @"\bJOIN\b").Count);
+        Assert.True(System.Text.RegularExpressions.Regex.Matches(sql, @"\bJOIN\b").Count >= 2);
         Assert.Contains("LIMIT @", sql);
         Assert.Contains("OFFSET @", sql);
         Assert.Matches(@"=\s*'?11'?", sql);
@@ -90,11 +94,9 @@ public sealed class StandingsReaderTests
         var season = Season();
         var otherSeason = Season();
         var date = new DateTime(2026, 10, 23, 18, 0, 0, DateTimeKind.Utc);
-        var old = new FootballStandingSnapshot(season, "old-provider", date.AddDays(-1), "old-table", "old-scope");
-        var tied = new FootballStandingSnapshot(Guid.Parse("11111111-1111-1111-1111-111111111111"), season,
-            "tied-provider", date, "home", "group-a");
-        var latest = new FootballStandingSnapshot(Guid.Parse("22222222-2222-2222-2222-222222222222"), season,
-            "latest-provider", date, "away", "group-b");
+        var old = Supported(season, date.AddDays(-1));
+        var tied = Supported(season, date, Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        var latest = Supported(season, date, Guid.Parse("22222222-2222-2222-2222-222222222222"));
         var other = new FootballStandingSnapshot(otherSeason, "other-provider", date.AddDays(1), "total", "all");
         var first = Participant(season, "11111111-1111-1111-1111-111111111111", "First");
         var second = Participant(season, "22222222-2222-2222-2222-222222222222", "Second");
@@ -110,7 +112,8 @@ public sealed class StandingsReaderTests
         var request = new StandingsPageRequest(season.Id, 2, 1);
         var query = new EfStandingsReader(context).BuildQuery(request);
         var snapshot = Evaluate(query, new[] { old, other, tied, latest }, rows).Single();
-        Assert.Equal(new StandingsSnapshotResponse(latest.Id, "latest-provider", date, "away", "group-b"), snapshot.Snapshot);
+        Assert.Equal(new StandingsSnapshotResponse(latest.Id, "football-data.org", date, "TOTAL", "REGULAR_SEASON",
+            "REGULAR_SEASON", null, "2021", "2502", 2026), snapshot.Snapshot);
         Assert.Equal(new[] { second.TeamId, third.TeamId }, snapshot.Items.Select(x => x.Team.Id));
         Assert.Equal(new[] { 1, 2 }, snapshot.Items.Select(x => x.Position));
         Assert.Equal("Second", snapshot.Items[0].Team.Name);
@@ -130,8 +133,8 @@ public sealed class StandingsReaderTests
         using var context = Context(guard);
         var season = Season();
         var date = new DateTime(2026, 10, 23, 18, 0, 0, DateTimeKind.Utc);
-        var old = new FootballStandingSnapshot(season, "provider", date.AddDays(-1), "total", "all");
-        var latest = new FootballStandingSnapshot(season, "provider", date, "total", "all");
+        var old = Supported(season, date.AddDays(-1));
+        var latest = Supported(season, date);
         var participant = Participant(season, "11111111-1111-1111-1111-111111111111", "First");
         var query = new EfStandingsReader(context).BuildQuery(new(season.Id, page));
         var snapshot = Evaluate(query, new[] { old, latest }, new[] { new FootballStandingRow(old, participant, 1) }).Single();
@@ -150,6 +153,64 @@ public sealed class StandingsReaderTests
         var query = new EfStandingsReader(context).BuildQuery(new(Guid.NewGuid()));
         Assert.Empty(Evaluate(query, new[] { other }, Array.Empty<FootballStandingRow>()));
         Assert.Equal(0, guard.Attempts);
+    }
+
+    [Fact]
+    public void StatisticsProjectWithoutInventingUnknownValuesOrRecentForm()
+    {
+        using var context = Context(new RejectConnection());
+        var season = Season();
+        var snapshot = Supported(season, DateTime.UtcNow);
+        var participant = Participant(season, "11111111-1111-1111-1111-111111111111", "Team");
+        var complete = new FootballStandingRow(snapshot, participant, 1, 1, 0, 1, 0, 0, 0, 0, -2);
+        var projected = Evaluate(new EfStandingsReader(context).BuildQuery(new(season.Id)), [snapshot], [complete]).Single();
+        var row = Assert.Single(projected.Items);
+        Assert.Equal(-2, row.Points);
+        Assert.Equal(0, row.GoalsFor);
+        Assert.Equal("available", row.StatisticsAvailability);
+        Assert.Equal("unavailable", row.RecentForm.Availability);
+        Assert.Equal("match_coverage_unverified", row.RecentForm.Reason);
+        Assert.Null(row.RecentForm.Results);
+        var legacy = new StandingRowResponse(1, new(participant.TeamId, "Team"));
+        Assert.Null(legacy.Played);
+        Assert.Null(legacy.Points);
+        Assert.Equal("unavailable", legacy.StatisticsAvailability);
+        Assert.Equal("partial", (legacy with { Points = 0 }).StatisticsAvailability);
+        Assert.Equal("unverified", projected.Snapshot.PointsAuthority);
+        Assert.Null(projected.Snapshot.ProviderUpdatedAtUtc);
+    }
+
+    [Theory]
+    [InlineData("provider")]
+    [InlineData("competitionId")]
+    [InlineData("seasonId")]
+    [InlineData("year")]
+    [InlineData("type")]
+    [InlineData("scope")]
+    [InlineData("stage")]
+    [InlineData("group")]
+    [InlineData("legacy")]
+    [InlineData("canonicalCompetition")]
+    [InlineData("canonicalYear")]
+    public void UnsupportedNewerSnapshotCannotReplaceSupportedOverall(string mismatch)
+    {
+        using var context = Context(new RejectConnection());
+        var season = Season();
+        if (mismatch == "canonicalCompetition") season = new(new Competition(new Sport("football", "Football"), "OTHER", "Other"), "2026", new(2026, 1, 1));
+        if (mismatch == "canonicalYear") season = new(new Competition(new Sport("football", "Football"), "PL", "PL"), "2025", new(2025, 1, 1));
+        var supported = Supported(season, DateTime.UtcNow.AddDays(-1));
+        var invalid = mismatch == "legacy"
+            ? new FootballStandingSnapshot(season, "football-data.org", DateTime.UtcNow, "TOTAL", "REGULAR_SEASON")
+            : new FootballStandingSnapshot(season,
+                mismatch == "provider" ? "other" : "football-data.org", DateTime.UtcNow,
+                mismatch == "type" ? "HOME" : "TOTAL", mismatch == "scope" ? "other" : "REGULAR_SEASON",
+                mismatch == "stage" ? "GROUP_STAGE" : "REGULAR_SEASON", mismatch == "group" ? "GROUP_A" : null,
+                mismatch == "competitionId" ? "999" : "2021", mismatch == "seasonId" ? "999" : "2502",
+                mismatch == "year" ? 2025 : 2026);
+        var result = Evaluate(new EfStandingsReader(context).BuildQuery(new(season.Id)), [supported, invalid], []);
+        if (mismatch is "canonicalCompetition" or "canonicalYear") Assert.Empty(result);
+        else Assert.Equal(supported.Id, Assert.Single(result).Snapshot.Id);
+        Assert.Empty(Evaluate(new EfStandingsReader(context).BuildQuery(new(season.Id)), [invalid], []));
     }
 
     [Fact]
@@ -206,7 +267,11 @@ public sealed class StandingsReaderTests
                 ? rows.Expression : base.VisitMember(node);
     }
 
-    private static Season Season() => new(new Competition(new Sport("football", "Football"), "TEST", "Test"), "2026");
+    private static Season Season() => new(new Competition(new Sport("football", "Football"), "PL", "Premier League"), "2026/27",
+        new DateOnly(2026, 8, 21), new DateOnly(2027, 5, 30));
+    private static FootballStandingSnapshot Supported(Season season, DateTime date, Guid? id = null) =>
+        new(id ?? Guid.NewGuid(), season, "football-data.org", date, "TOTAL", "REGULAR_SEASON",
+            "REGULAR_SEASON", null, "2021", "2502", 2026);
     private static FootballSeasonTeam Participant(Season season, string id, string name) => new(season, new FootballTeam(Guid.Parse(id), name));
     private static StandingsSnapshotResponse Metadata() => new(Guid.NewGuid(), "provider", DateTime.UtcNow, "total", "all");
     private static SportStatsDbContext Context(RejectConnection guard) => new(

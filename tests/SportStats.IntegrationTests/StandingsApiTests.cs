@@ -43,12 +43,19 @@ public sealed class StandingsApiTests
         Assert.True(root.GetProperty("hasNextPage").GetBoolean());
         var item = Assert.Single(root.GetProperty("items").EnumerateArray());
         Assert.Equal(1, item.GetProperty("position").GetInt32());
-        Assert.Equal(2, item.EnumerateObject().Count());
+        Assert.Equal(12, item.EnumerateObject().Count());
+        Assert.Equal(JsonValueKind.Null, item.GetProperty("played").ValueKind);
+        Assert.Equal(JsonValueKind.Null, item.GetProperty("points").ValueKind);
+        Assert.Equal("unavailable", item.GetProperty("statisticsAvailability").GetString());
+        Assert.Equal("unavailable", item.GetProperty("recentForm").GetProperty("availability").GetString());
+        Assert.Equal(JsonValueKind.Null, item.GetProperty("recentForm").GetProperty("results").ValueKind);
         Assert.Equal(row.Team.Id, item.GetProperty("team").GetProperty("id").GetGuid());
         Assert.Equal("Team", item.GetProperty("team").GetProperty("name").GetString());
         Assert.Equal(2, item.GetProperty("team").EnumerateObject().Count());
         var metadata = root.GetProperty("snapshot");
-        Assert.Equal(5, metadata.EnumerateObject().Count());
+        Assert.Equal(14, metadata.EnumerateObject().Count());
+        Assert.Equal("unverified", metadata.GetProperty("pointsAuthority").GetString());
+        Assert.Equal("unverified", metadata.GetProperty("coverage").GetString());
         Assert.Equal(snapshot.Id, metadata.GetProperty("id").GetGuid());
         Assert.Equal(snapshot.ProviderKey, metadata.GetProperty("providerKey").GetString());
         Assert.Equal(snapshot.RetrievedAtUtc, metadata.GetProperty("retrievedAtUtc").GetDateTime());
@@ -72,6 +79,33 @@ public sealed class StandingsApiTests
         Assert.False(payload.RootElement.GetProperty("hasNextPage").GetBoolean());
         Assert.Equal(Guid.Parse(id), payload.RootElement.GetProperty("seasonId").GetGuid());
         Assert.Equal(JsonValueKind.Null, payload.RootElement.GetProperty("snapshot").ValueKind);
+    }
+
+    [Fact]
+    public async Task CompleteStatisticsAreAdditiveAndPreserveProviderPoints()
+    {
+        var snapshot = SampleSnapshot() with { Stage = "REGULAR_SEASON", ProviderCompetitionId = "2021",
+            ProviderSeasonId = "2502", QueryYear = 2026 };
+        var row = new StandingRowResponse(2, new(Guid.NewGuid(), "Synthetic FC"), 4, 1, 1, 2, 3, 5, -2, -1);
+        using var factory = CreateFactory(new SyntheticReader((request, _) => Task.FromResult(
+            new StandingsPageResponse(request.SeasonId, snapshot, [row], request.Page, request.PageSize, false))));
+        using var client = factory.CreateClient(ClientOptions());
+        using var response = await client.GetAsync("/api/seasons/11111111-1111-1111-1111-111111111111/standings");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var item = Assert.Single(payload.RootElement.GetProperty("items").EnumerateArray());
+        Assert.Equal(2, item.GetProperty("position").GetInt32());
+        Assert.Equal("Synthetic FC", item.GetProperty("team").GetProperty("name").GetString());
+        foreach (var (name, value) in new[] { ("played", 4), ("wins", 1), ("draws", 1), ("losses", 2),
+                     ("goalsFor", 3), ("goalsAgainst", 5), ("goalDifference", -2), ("points", -1) })
+            Assert.Equal(value, item.GetProperty(name).GetInt32());
+        Assert.Equal("available", item.GetProperty("statisticsAvailability").GetString());
+        Assert.Equal("match_coverage_unverified", item.GetProperty("recentForm").GetProperty("reason").GetString());
+        var source = payload.RootElement.GetProperty("snapshot");
+        Assert.Equal("2502", source.GetProperty("providerSeasonId").GetString());
+        Assert.Equal(2026, source.GetProperty("queryYear").GetInt32());
+        Assert.Equal(JsonValueKind.Null, source.GetProperty("providerUpdatedAtUtc").ValueKind);
+        Assert.Equal("unverified", source.GetProperty("freshness").GetString());
     }
 
     [Theory]

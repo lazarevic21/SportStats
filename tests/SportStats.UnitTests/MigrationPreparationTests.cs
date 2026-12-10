@@ -11,11 +11,25 @@ namespace SportStats.UnitTests;
 public sealed class MigrationPreparationTests
 {
     [Fact]
-    public void DesignTimeModelNeedsNoConnectionAndMatchesGeneratedSnapshot()
+    public void DesignTimeModelNeedsNoConnectionAndMatchesCanonicalMigrationSnapshot()
     {
         using var context = new SportStatsDesignTimeDbContextFactory().CreateDbContext([]);
         Assert.Null(context.Database.GetConnectionString());
         Assert.False(context.Database.HasPendingModelChanges());
+        var snapshot = context.GetService<IMigrationsAssembly>().ModelSnapshot!.Model;
+        foreach (var table in new[] { "ingestion_batches", "match_versions", "season_ingestion_state", "coverage_checkpoints", "checkpoint_matches" })
+        {
+            Assert.Contains(context.Model.GetEntityTypes(), e => e.GetTableName() == table && e.GetSchema() == "football");
+            Assert.Contains(snapshot.GetEntityTypes(), e => e.GetTableName() == table && e.GetSchema() == "football");
+        }
+        var currentStandings = Assert.Single(context.Model.GetEntityTypes(), e => e.GetTableName() == "standing_snapshots");
+        var generatedStandings = Assert.Single(snapshot.GetEntityTypes(), e => e.GetTableName() == "standing_snapshots");
+        foreach (var key in new[] { "StageKey", "GroupKey" })
+        {
+            Assert.NotNull(currentStandings.FindProperty(key));
+            Assert.NotNull(generatedStandings.FindProperty(key));
+            Assert.False(generatedStandings.FindProperty(key)!.IsNullable);
+        }
         var options = Assert.Single(context.GetService<IDbContextOptions>().Extensions.OfType<RelationalOptionsExtension>());
         Assert.Equal("platform", options.MigrationsHistoryTableSchema);
         Assert.Equal("__EFMigrationsHistory", options.MigrationsHistoryTableName);

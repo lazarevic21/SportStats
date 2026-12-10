@@ -22,6 +22,307 @@ namespace SportStats.Infrastructure.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("SportStats.Domain.Football.FootballCheckpointMatch", b =>
+                {
+                    b.Property<Guid>("CheckpointId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("MatchId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AwayTeamId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("CheckpointGeneration")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("HomeTeamId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("IdentityScope")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("MatchVersionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ProviderKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ProviderMatchId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("SeasonId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("StateId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("VersionGeneration")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("CheckpointId", "MatchId");
+
+                    b.HasIndex("CheckpointId", "ProviderKey", "IdentityScope", "ProviderMatchId")
+                        .IsUnique();
+
+                    b.HasIndex("CheckpointId", "StateId", "SeasonId", "ProviderKey", "CheckpointGeneration");
+
+                    b.HasIndex("MatchVersionId", "StateId", "SeasonId", "ProviderKey", "MatchId", "HomeTeamId", "AwayTeamId", "IdentityScope", "ProviderMatchId", "VersionGeneration");
+
+                    b.ToTable("checkpoint_matches", "football", t =>
+                        {
+                            t.HasCheckConstraint("CK_checkpoint_matches_distinct_teams", "\"HomeTeamId\" <> \"AwayTeamId\"");
+
+                            t.HasCheckConstraint("CK_checkpoint_matches_generations", "\"VersionGeneration\" >= 0 AND \"VersionGeneration\" <= \"CheckpointGeneration\"");
+                        });
+                });
+
+            modelBuilder.Entity("SportStats.Domain.Football.FootballCoverageCheckpoint", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("BatchId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Complete")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("CutoffMeaning")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CutoffUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("ExpectedMatchCount")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("ExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("Generation")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Group")
+                        .HasColumnType("text");
+
+                    b.Property<string>("GroupKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("InvalidatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("InvalidationReason")
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("ManifestBaselineId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ManifestVersion")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<long>("MappingGeneration")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("PolicyVersion")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ProviderKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("Reconciled")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("SeasonId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("SnapshotId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Stage")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("StageKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("StateId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("SuccessorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("TableType")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("VerifiedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("StateId", "Generation")
+                        .IsUnique();
+
+                    b.HasIndex("ManifestBaselineId", "StateId", "SeasonId", "ProviderKey");
+
+                    b.HasIndex("SuccessorId", "StateId", "SeasonId", "ProviderKey");
+
+                    b.HasIndex("SnapshotId", "SeasonId", "ProviderKey", "TableType", "Scope", "StageKey", "GroupKey");
+
+                    b.HasIndex("BatchId", "StateId", "SeasonId", "ProviderKey", "TableType", "Scope", "Stage", "GroupKey", "Generation");
+
+                    b.ToTable("coverage_checkpoints", "football", t =>
+                        {
+                            t.HasCheckConstraint("CK_coverage_checkpoints_generations", "\"Generation\" >= 0 AND \"MappingGeneration\" >= 0 AND \"ExpectedMatchCount\" >= 0");
+
+                            t.HasCheckConstraint("CK_coverage_checkpoints_lifecycle", "\"ExpiresAtUtc\" >= \"VerifiedAtUtc\" AND ((\"InvalidatedAtUtc\" IS NULL AND \"InvalidationReason\" IS NULL) OR (\"InvalidatedAtUtc\" IS NOT NULL AND \"InvalidationReason\" IS NOT NULL AND length(\"InvalidationReason\") > 0)) AND (\"SuccessorId\" IS NULL OR (\"SuccessorId\" <> \"Id\" AND \"InvalidatedAtUtc\" IS NOT NULL))");
+
+                            t.HasCheckConstraint("CK_coverage_checkpoints_scope", "\"StageKey\" = CASE WHEN \"Stage\" IS NULL THEN 'N' ELSE 'V' || \"Stage\" END AND \"GroupKey\" = CASE WHEN \"Group\" IS NULL THEN 'N' ELSE 'V' || \"Group\" END");
+                        });
+                });
+
+            modelBuilder.Entity("SportStats.Domain.Football.FootballIngestionBatch", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("BaselineGeneration")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("FinalGeneration")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("GroupKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("MatchCaptureCompletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("MatchCaptureStartedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("MatchDigest")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("MatchEncoding")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("MatchObservation")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("MatchProviderRevision")
+                        .HasColumnType("text");
+
+                    b.Property<int>("Outcome")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("PolicyVersion")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Profile")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ProviderCompetitionId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ProviderKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ProviderSeasonId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("RequestFingerprint")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("SeasonId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Stage")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("StandingsCaptureCompletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("StandingsCaptureStartedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("StandingsDigest")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("StandingsEncoding")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("StandingsObservation")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("StandingsProviderRevision")
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("StateId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("TableType")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("VerifiedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("StateId", "IdempotencyKey")
+                        .IsUnique();
+
+                    b.HasIndex("StateId", "SeasonId", "ProviderKey", "TableType", "Scope", "Stage", "GroupKey");
+
+                    b.ToTable("ingestion_batches", "football", t =>
+                        {
+                            t.HasCheckConstraint("CK_ingestion_batches_capture", "\"MatchCaptureCompletedAtUtc\" >= \"MatchCaptureStartedAtUtc\" AND \"StandingsCaptureCompletedAtUtc\" >= \"StandingsCaptureStartedAtUtc\" AND octet_length(\"MatchObservation\") BETWEEN 1 AND 4194304 AND octet_length(\"StandingsObservation\") BETWEEN 1 AND 4194304");
+
+                            t.HasCheckConstraint("CK_ingestion_batches_generations", "\"BaselineGeneration\" >= 0 AND \"FinalGeneration\" >= \"BaselineGeneration\"");
+
+                            t.HasCheckConstraint("CK_ingestion_batches_outcome", "\"Outcome\" IN (0,1,2)");
+
+                            t.HasCheckConstraint("CK_ingestion_batches_request_fingerprint", "\"RequestFingerprint\" IS NULL OR \"RequestFingerprint\" ~ '^[0-9a-f]{64}$'");
+                        });
+                });
+
             modelBuilder.Entity("SportStats.Domain.Football.FootballMatch", b =>
                 {
                     b.Property<Guid>("Id")
@@ -76,6 +377,212 @@ namespace SportStats.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SportStats.Domain.Football.FootballMatchVersion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<int?>("AwayGoals")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("AwayGoalsPresence")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("AwayTeamId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("BatchId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Disposition")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Duration")
+                        .HasColumnType("text");
+
+                    b.Property<int>("DurationPresence")
+                        .HasColumnType("integer");
+
+                    b.Property<long>("Generation")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Group")
+                        .HasColumnType("text");
+
+                    b.Property<int>("GroupPresence")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("HomeGoals")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("HomeGoalsPresence")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("HomeTeamId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("IdentityScope")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("KickoffPresence")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("KickoffUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("MatchId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("ObservationIndex")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("PolicyVersion")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("PredecessorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ProviderKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ProviderMatchId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("SeasonId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Stage")
+                        .HasColumnType("text");
+
+                    b.Property<int>("StagePresence")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("StateId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int?>("Status")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("StatusPresence")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BatchId", "MatchId")
+                        .IsUnique();
+
+                    b.HasIndex("BatchId", "ObservationIndex")
+                        .IsUnique();
+
+                    b.HasIndex("SeasonId", "AwayTeamId");
+
+                    b.HasIndex("SeasonId", "HomeTeamId");
+
+                    b.HasIndex("BatchId", "IdentityScope", "ProviderMatchId")
+                        .IsUnique();
+
+                    b.HasIndex("StateId", "MatchId", "Generation");
+
+                    b.HasIndex("MatchId", "SeasonId", "HomeTeamId", "AwayTeamId");
+
+                    b.HasIndex("BatchId", "StateId", "SeasonId", "ProviderKey", "Generation");
+
+                    b.HasIndex("PredecessorId", "StateId", "SeasonId", "ProviderKey", "MatchId", "IdentityScope", "ProviderMatchId");
+
+                    b.ToTable("match_versions", "football", t =>
+                        {
+                            t.HasCheckConstraint("CK_match_versions_AwayGoalsPresence", "\"AwayGoalsPresence\" IN (0,1,2,3) AND ((\"AwayGoalsPresence\" = 2 AND \"AwayGoals\" IS NOT NULL) OR (\"AwayGoalsPresence\" <> 2 AND \"AwayGoals\" IS NULL))");
+
+                            t.HasCheckConstraint("CK_match_versions_DurationPresence", "\"DurationPresence\" IN (0,1,2,3) AND ((\"DurationPresence\" = 2 AND \"Duration\" IS NOT NULL) OR (\"DurationPresence\" <> 2 AND \"Duration\" IS NULL))");
+
+                            t.HasCheckConstraint("CK_match_versions_GroupPresence", "\"GroupPresence\" IN (0,1,2,3) AND ((\"GroupPresence\" = 2 AND \"Group\" IS NOT NULL) OR (\"GroupPresence\" <> 2 AND \"Group\" IS NULL))");
+
+                            t.HasCheckConstraint("CK_match_versions_HomeGoalsPresence", "\"HomeGoalsPresence\" IN (0,1,2,3) AND ((\"HomeGoalsPresence\" = 2 AND \"HomeGoals\" IS NOT NULL) OR (\"HomeGoalsPresence\" <> 2 AND \"HomeGoals\" IS NULL))");
+
+                            t.HasCheckConstraint("CK_match_versions_KickoffPresence", "\"KickoffPresence\" IN (0,1,2,3) AND ((\"KickoffPresence\" = 2 AND \"KickoffUtc\" IS NOT NULL) OR (\"KickoffPresence\" <> 2 AND \"KickoffUtc\" IS NULL))");
+
+                            t.HasCheckConstraint("CK_match_versions_StagePresence", "\"StagePresence\" IN (0,1,2,3) AND ((\"StagePresence\" = 2 AND \"Stage\" IS NOT NULL) OR (\"StagePresence\" <> 2 AND \"Stage\" IS NULL))");
+
+                            t.HasCheckConstraint("CK_match_versions_StatusPresence", "\"StatusPresence\" IN (0,1,2,3) AND ((\"StatusPresence\" = 2 AND \"Status\" IS NOT NULL) OR (\"StatusPresence\" <> 2 AND \"Status\" IS NULL))");
+
+                            t.HasCheckConstraint("CK_match_versions_duration", "\"Duration\" IS NULL OR \"Duration\" IN ('REGULAR','EXTRA_TIME','PENALTY_SHOOTOUT')");
+
+                            t.HasCheckConstraint("CK_match_versions_finished", "\"Status\" IS DISTINCT FROM 3 OR (\"KickoffUtc\" IS NOT NULL AND \"HomeGoals\" IS NOT NULL AND \"AwayGoals\" IS NOT NULL AND \"Duration\" IS NOT NULL AND \"Duration\" = 'REGULAR')");
+
+                            t.HasCheckConstraint("CK_match_versions_goals", "(\"HomeGoals\" IS NULL OR \"HomeGoals\" >= 0) AND (\"AwayGoals\" IS NULL OR \"AwayGoals\" >= 0)");
+
+                            t.HasCheckConstraint("CK_match_versions_identity", "\"HomeTeamId\" <> \"AwayTeamId\" AND \"ObservationIndex\" >= 0 AND \"Generation\" >= 0 AND (\"PredecessorId\" IS NULL OR \"PredecessorId\" <> \"Id\") AND \"Disposition\" IN (0,1)");
+
+                            t.HasCheckConstraint("CK_match_versions_stage", "\"Stage\" IS NULL OR \"Stage\" IN ('REGULAR_SEASON','GROUP_STAGE','LAST_16','QUARTER_FINALS','SEMI_FINALS','FINAL','THIRD_PLACE','QUALIFICATION','PRELIMINARY_ROUND','PLAYOFFS')");
+
+                            t.HasCheckConstraint("CK_match_versions_status", "\"Status\" IS NULL OR \"Status\" IN (0,1,2,3,4,5,6)");
+                        });
+                });
+
+            modelBuilder.Entity("SportStats.Domain.Football.FootballSeasonIngestionState", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CompetitionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("CurrentCheckpointId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("Generation")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("GroupKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("ManifestBaselineId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ProviderKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("SeasonId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Stage")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("TableType")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SeasonId", "CompetitionId");
+
+                    b.HasIndex("ManifestBaselineId", "Id", "SeasonId", "ProviderKey");
+
+                    b.HasIndex("CurrentCheckpointId", "Id", "SeasonId", "ProviderKey", "Generation");
+
+                    b.HasIndex("SeasonId", "ProviderKey", "TableType", "Scope", "Stage", "GroupKey")
+                        .IsUnique();
+
+                    b.ToTable("season_ingestion_state", "football", t =>
+                        {
+                            t.HasCheckConstraint("CK_season_ingestion_state_generation", "\"Generation\" >= 0");
+
+                            t.HasCheckConstraint("CK_season_ingestion_state_scope", "\"Scope\" IN ('REGULAR_SEASON') AND \"TableType\" IN ('TOTAL','HOME','AWAY') AND \"Stage\" IN ('REGULAR_SEASON','GROUP_STAGE','LAST_16','QUARTER_FINALS','SEMI_FINALS','FINAL','THIRD_PLACE','QUALIFICATION','PRELIMINARY_ROUND','PLAYOFFS') AND (\"GroupKey\" = 'N' OR left(\"GroupKey\",1) = 'V')");
+                        });
+                });
+
             modelBuilder.Entity("SportStats.Domain.Football.FootballSeasonTeam", b =>
                 {
                     b.Property<Guid>("SeasonId")
@@ -99,11 +606,35 @@ namespace SportStats.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("TeamId")
                         .HasColumnType("uuid");
 
+                    b.Property<int?>("Draws")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("GoalDifference")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("GoalsAgainst")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("GoalsFor")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("Losses")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("Played")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("Points")
+                        .HasColumnType("integer");
+
                     b.Property<int>("Position")
                         .HasColumnType("integer");
 
                     b.Property<Guid>("SeasonId")
                         .HasColumnType("uuid");
+
+                    b.Property<int?>("Wins")
+                        .HasColumnType("integer");
 
                     b.HasKey("SnapshotId", "TeamId");
 
@@ -113,6 +644,8 @@ namespace SportStats.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("SnapshotId", "SeasonId");
 
+                    b.HasIndex("SnapshotId", "Position", "TeamId");
+
                     b.ToTable("standing_rows", "football");
                 });
 
@@ -121,9 +654,25 @@ namespace SportStats.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("Group")
+                        .HasColumnType("text");
+
+                    b.Property<string>("GroupKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ProviderCompetitionId")
+                        .HasColumnType("text");
+
                     b.Property<string>("ProviderKey")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<string>("ProviderSeasonId")
+                        .HasColumnType("text");
+
+                    b.Property<int?>("QueryYear")
+                        .HasColumnType("integer");
 
                     b.Property<DateTime>("RetrievedAtUtc")
                         .HasColumnType("timestamp with time zone");
@@ -135,6 +684,13 @@ namespace SportStats.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("SeasonId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("Stage")
+                        .HasColumnType("text");
+
+                    b.Property<string>("StageKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<string>("TableType")
                         .IsRequired()
                         .HasColumnType("text");
@@ -143,7 +699,10 @@ namespace SportStats.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("SeasonId", "ProviderKey", "TableType", "Scope", "RetrievedAtUtc");
 
-                    b.ToTable("standing_snapshots", "football");
+                    b.ToTable("standing_snapshots", "football", t =>
+                        {
+                            t.HasCheckConstraint("CK_standing_snapshots_scope_keys", "\"StageKey\" = CASE WHEN \"Stage\" IS NULL THEN 'N' ELSE 'V' || \"Stage\" END AND \"GroupKey\" = CASE WHEN \"Group\" IS NULL THEN 'N' ELSE 'V' || \"Group\" END");
+                        });
                 });
 
             modelBuilder.Entity("SportStats.Domain.Football.FootballTeam", b =>
@@ -369,6 +928,62 @@ namespace SportStats.Infrastructure.Persistence.Migrations
                     b.ToTable("season_external_ids", "platform");
                 });
 
+            modelBuilder.Entity("SportStats.Domain.Football.FootballCheckpointMatch", b =>
+                {
+                    b.HasOne("SportStats.Domain.Football.FootballCoverageCheckpoint", null)
+                        .WithMany()
+                        .HasForeignKey("CheckpointId", "StateId", "SeasonId", "ProviderKey", "CheckpointGeneration")
+                        .HasPrincipalKey("Id", "StateId", "SeasonId", "ProviderKey", "Generation")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SportStats.Domain.Football.FootballMatchVersion", null)
+                        .WithMany()
+                        .HasForeignKey("MatchVersionId", "StateId", "SeasonId", "ProviderKey", "MatchId", "HomeTeamId", "AwayTeamId", "IdentityScope", "ProviderMatchId", "VersionGeneration")
+                        .HasPrincipalKey("Id", "StateId", "SeasonId", "ProviderKey", "MatchId", "HomeTeamId", "AwayTeamId", "IdentityScope", "ProviderMatchId", "Generation")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SportStats.Domain.Football.FootballCoverageCheckpoint", b =>
+                {
+                    b.HasOne("SportStats.Domain.Football.FootballCoverageCheckpoint", null)
+                        .WithMany()
+                        .HasForeignKey("ManifestBaselineId", "StateId", "SeasonId", "ProviderKey")
+                        .HasPrincipalKey("Id", "StateId", "SeasonId", "ProviderKey")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SportStats.Domain.Football.FootballCoverageCheckpoint", null)
+                        .WithMany()
+                        .HasForeignKey("SuccessorId", "StateId", "SeasonId", "ProviderKey")
+                        .HasPrincipalKey("Id", "StateId", "SeasonId", "ProviderKey")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SportStats.Domain.Football.FootballStandingSnapshot", null)
+                        .WithMany()
+                        .HasForeignKey("SnapshotId", "SeasonId", "ProviderKey", "TableType", "Scope", "StageKey", "GroupKey")
+                        .HasPrincipalKey("Id", "SeasonId", "ProviderKey", "TableType", "Scope", "StageKey", "GroupKey")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SportStats.Domain.Football.FootballIngestionBatch", null)
+                        .WithMany()
+                        .HasForeignKey("BatchId", "StateId", "SeasonId", "ProviderKey", "TableType", "Scope", "Stage", "GroupKey", "Generation")
+                        .HasPrincipalKey("Id", "StateId", "SeasonId", "ProviderKey", "TableType", "Scope", "Stage", "GroupKey", "FinalGeneration")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SportStats.Domain.Football.FootballIngestionBatch", b =>
+                {
+                    b.HasOne("SportStats.Domain.Football.FootballSeasonIngestionState", null)
+                        .WithMany()
+                        .HasForeignKey("StateId", "SeasonId", "ProviderKey", "TableType", "Scope", "Stage", "GroupKey")
+                        .HasPrincipalKey("Id", "SeasonId", "ProviderKey", "TableType", "Scope", "Stage", "GroupKey")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("SportStats.Domain.Football.FootballMatch", b =>
                 {
                     b.HasOne("SportStats.Domain.Football.FootballTeam", "AwayTeam")
@@ -406,6 +1021,63 @@ namespace SportStats.Infrastructure.Persistence.Migrations
                     b.Navigation("HomeTeam");
 
                     b.Navigation("Season");
+                });
+
+            modelBuilder.Entity("SportStats.Domain.Football.FootballMatchVersion", b =>
+                {
+                    b.HasOne("SportStats.Domain.Football.FootballSeasonTeam", null)
+                        .WithMany()
+                        .HasForeignKey("SeasonId", "AwayTeamId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SportStats.Domain.Football.FootballSeasonTeam", null)
+                        .WithMany()
+                        .HasForeignKey("SeasonId", "HomeTeamId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SportStats.Domain.Football.FootballMatch", null)
+                        .WithMany()
+                        .HasForeignKey("MatchId", "SeasonId", "HomeTeamId", "AwayTeamId")
+                        .HasPrincipalKey("Id", "SeasonId", "HomeTeamId", "AwayTeamId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SportStats.Domain.Football.FootballIngestionBatch", null)
+                        .WithMany()
+                        .HasForeignKey("BatchId", "StateId", "SeasonId", "ProviderKey", "Generation")
+                        .HasPrincipalKey("Id", "StateId", "SeasonId", "ProviderKey", "FinalGeneration")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SportStats.Domain.Football.FootballMatchVersion", null)
+                        .WithMany()
+                        .HasForeignKey("PredecessorId", "StateId", "SeasonId", "ProviderKey", "MatchId", "IdentityScope", "ProviderMatchId")
+                        .HasPrincipalKey("Id", "StateId", "SeasonId", "ProviderKey", "MatchId", "IdentityScope", "ProviderMatchId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("SportStats.Domain.Football.FootballSeasonIngestionState", b =>
+                {
+                    b.HasOne("SportStats.Domain.Platform.Season", null)
+                        .WithMany()
+                        .HasForeignKey("SeasonId", "CompetitionId")
+                        .HasPrincipalKey("Id", "CompetitionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SportStats.Domain.Football.FootballCoverageCheckpoint", null)
+                        .WithMany()
+                        .HasForeignKey("ManifestBaselineId", "Id", "SeasonId", "ProviderKey")
+                        .HasPrincipalKey("Id", "StateId", "SeasonId", "ProviderKey")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SportStats.Domain.Football.FootballCoverageCheckpoint", null)
+                        .WithMany()
+                        .HasForeignKey("CurrentCheckpointId", "Id", "SeasonId", "ProviderKey", "Generation")
+                        .HasPrincipalKey("Id", "StateId", "SeasonId", "ProviderKey", "Generation")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("SportStats.Domain.Football.FootballSeasonTeam", b =>

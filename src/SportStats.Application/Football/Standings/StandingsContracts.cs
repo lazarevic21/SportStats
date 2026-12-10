@@ -11,10 +11,32 @@ public interface IStandingsReader
 
 public sealed record StandingsTeamResponse(Guid Id, string Name);
 
-public sealed record StandingRowResponse(int Position, StandingsTeamResponse Team);
+public sealed record StandingRowResponse(int Position, StandingsTeamResponse Team,
+    int? Played = null, int? Wins = null, int? Draws = null, int? Losses = null,
+    int? GoalsFor = null, int? GoalsAgainst = null, int? GoalDifference = null, int? Points = null)
+{
+    public string StatisticsAvailability => new[] { Played, Wins, Draws, Losses, GoalsFor, GoalsAgainst, GoalDifference, Points }
+        .All(x => x.HasValue) ? "available"
+        : new[] { Played, Wins, Draws, Losses, GoalsFor, GoalsAgainst, GoalDifference, Points }.Any(x => x.HasValue)
+            ? "partial" : "unavailable";
+
+    // Canonical match coverage and score provenance have not been established for this snapshot.
+    public StandingsFormResponse RecentForm => new("unavailable", "match_coverage_unverified", null);
+}
+
+public sealed record StandingsFormResultResponse(Guid MatchId, DateTime KickoffUtc, string Result);
+public sealed record StandingsFormResponse(string Availability, string Reason,
+    IReadOnlyList<StandingsFormResultResponse>? Results);
 
 public sealed record StandingsSnapshotResponse(Guid Id, string ProviderKey, DateTime RetrievedAtUtc,
-    string TableType, string Scope);
+    string TableType, string Scope, string? Stage = null, string? Group = null,
+    string? ProviderCompetitionId = null, string? ProviderSeasonId = null, int? QueryYear = null)
+{
+    public string PointsAuthority => "unverified";
+    public string Coverage => "unverified";
+    public string Freshness => "unverified";
+    public DateTime? ProviderUpdatedAtUtc => null;
+}
 
 public sealed record StandingsPageResponse(Guid SeasonId, StandingsSnapshotResponse? Snapshot,
     IReadOnlyList<StandingRowResponse> Items, int Page, int PageSize, bool HasNextPage);

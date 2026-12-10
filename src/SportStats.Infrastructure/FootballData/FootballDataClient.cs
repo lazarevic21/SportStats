@@ -7,7 +7,7 @@ using SportStats.Application.Football.Ingestion;
 namespace SportStats.Infrastructure.FootballData;
 
 /// <summary>Single-attempt transport. No normalization, retries, persistence or freshness decisions.</summary>
-public sealed class FootballDataClient : IFootballDataClient
+public sealed class FootballDataClient : IFootballDataClient, IFootballStandingsClient, IFootballSeasonMatchesClient
 {
     private readonly HttpClient client;
     private readonly string token;
@@ -37,6 +37,24 @@ public sealed class FootballDataClient : IFootballDataClient
         => GetAsync(competitionCode, "/teams", cancellationToken);
     public Task<FootballDataResponse> GetMatchesAsync(string competitionCode, CancellationToken cancellationToken = default)
         => GetAsync(competitionCode, "/matches", cancellationToken);
+
+    public Task<FootballDataResponse> GetMatchesAsync(string competitionCode, int season,
+        CancellationToken cancellationToken = default)
+    {
+        if (season is < 2000 or > 2100)
+            throw new ArgumentOutOfRangeException(nameof(season), "Season must be between 2000 and 2100.");
+        return GetAsync(competitionCode,
+            "/matches?season=" + season.ToString(System.Globalization.CultureInfo.InvariantCulture), cancellationToken);
+    }
+
+    public Task<FootballDataResponse> GetStandingsAsync(string competitionCode, int season,
+        CancellationToken cancellationToken = default)
+    {
+        if (season is < 2000 or > 2100)
+            throw new ArgumentOutOfRangeException(nameof(season), "Season must be between 2000 and 2100.");
+        return GetAsync(competitionCode,
+            "/standings?season=" + season.ToString(System.Globalization.CultureInfo.InvariantCulture), cancellationToken);
+    }
 
     private async Task<FootballDataResponse> GetAsync(string competitionCode, string suffix, CancellationToken cancellationToken)
     {

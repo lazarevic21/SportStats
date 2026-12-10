@@ -1,123 +1,106 @@
-# Read-only season standings API
+# Complete standings backend foundation
 
-`GET /api/seasons/{seasonId}/standings` reads persisted football standings.
-Phase 2.9I remains **UNRESOLVED**; migration and deployment remain **NO-GO**.
+`GET /api/seasons/{seasonId}/standings` retains its route, rank/team fields,
+page/pageSize validation, bounded lookahead and six-field response envelope.
+New row and snapshot members are additive. Strict clients that reject additional
+JSON properties must update their contracts.
 
-## Contract
+## Supported evidence and selection
 
-`seasonId` must be a nonempty GUID. The only supported query parameters are
-`page` (default 1) and `pageSize` (default 20, maximum 100). Page must be positive
-and its computed offset must fit Int32. Parameter names are case insensitive.
-Malformed values, repeated parameters and unsupported parameters return sanitized
-`400 application/problem+json` before resolving persistence services.
+The user reports successful football-data.org v4 validation for PL, selected
+start year 2026, returned provider season 2502, HTTP 200, 20 teams, exactly one
+TOTAL / REGULAR_SEASON / ungrouped table and complete valid numeric statistics.
+This is accepted user-reported evidence, not a new live request by this task.
+Official adjustments, match coverage and freshness remain unverified.
 
-The endpoint selects exactly one snapshot: greatest `retrievedAtUtc`, then greatest
-snapshot ID for a timestamp tie. Selection is across all providers, table types
-and scopes for the season. No preferred provider or canonical TOTAL table is
-defined by the model. Snapshot metadata identifies the selected table; rows from
-different snapshots are never combined. An empty latest snapshot is not replaced
-by an older populated snapshot.
+The reader only admits snapshots matching provider football-data.org,
+provider competition 2021, provider season 2502, query year 2026, table TOTAL,
+scope/stage REGULAR_SEASON and null group, attached to a canonical football PL
+season starting in 2026. It selects latest retrieval time then snapshot ID,
+then pages rows by provider position and team ID. It never merges tables or
+falls back to older rows when the selected snapshot is empty. Unsupported or
+legacy snapshots with unknown source dimensions are excluded. Missing supported
+snapshots return snapshot:null, items:[], hasNextPage:false as before.
+Each response is snapshot-consistent; concurrent imports can change the snapshot
+selected on a later page request. There is no snapshot-pinned pagination token.
 
-Rows sort by `position` ascending, then team ID ascending to resolve tied ranks.
-Pagination applies within the selected snapshot. One extra row determines
-`hasNextPage`; no count query or total count is returned. Concurrent snapshot or
-row changes may shift page contents between requests.
+## Statistics and availability
 
-Missing seasons and seasons without standings both return `200` with
-`snapshot: null`, empty `items` and `hasNextPage: false`. No existence query is
-needed to distinguish them. An existing snapshot with no rows, or a page beyond
-its rows, returns its metadata with empty `items` and `hasNextPage: false`.
+Rows add nullable played, wins, draws, losses, goalsFor, goalsAgainst,
+goalDifference and points. Provider positions and points are preserved; no
+universal ranking or points formula is applied. statisticsAvailability is
+available, partial or unavailable according to field presence. Unknown is null,
+never zero. Negative points and goal difference are supported.
 
-## Example
+recentForm is explicitly unavailable with reason match_coverage_unverified and
+results:null. No matches are queried to fabricate form. Canonical match coverage,
+provenance, score semantics, chronology and snapshot cutoff must be established
+before enabling a latest-five calculation.
 
-`GET /api/seasons/22222222-2222-2222-2222-222222222222/standings?page=1&pageSize=20`
+Snapshot metadata adds stage, group, providerCompetitionId, providerSeasonId and
+queryYear. pointsAuthority, coverage and freshness are unverified;
+providerUpdatedAtUtc is null. retrievedAtUtc is local retrieval evidence, not a
+provider table-update timestamp or proof of freshness.
+
+## Synthetic response example
+
+This illustrative one-row page is not a provider observation; negative points
+demonstrate preserving supplied adjustments without recomputing them.
 
 ```json
 {
   "seasonId": "22222222-2222-2222-2222-222222222222",
   "snapshot": {
     "id": "11111111-1111-1111-1111-111111111111",
-    "providerKey": "example-provider",
-    "retrievedAtUtc": "2026-10-23T18:00:00Z",
+    "providerKey": "football-data.org",
+    "retrievedAtUtc": "2026-10-25T18:00:00Z",
     "tableType": "TOTAL",
-    "scope": "REGULAR_SEASON"
+    "scope": "REGULAR_SEASON",
+    "stage": "REGULAR_SEASON",
+    "group": null,
+    "providerCompetitionId": "2021",
+    "providerSeasonId": "2502",
+    "queryYear": 2026,
+    "pointsAuthority": "unverified",
+    "coverage": "unverified",
+    "freshness": "unverified",
+    "providerUpdatedAtUtc": null
   },
-  "items": [
-    {
-      "position": 1,
-      "team": { "id": "33333333-3333-3333-3333-333333333333", "name": "Example FC" }
-    }
-  ],
+  "items": [{
+    "position": 2,
+    "team": { "id": "33333333-3333-3333-3333-333333333333", "name": "Synthetic FC" },
+    "played": 4, "wins": 1, "draws": 1, "losses": 2,
+    "goalsFor": 3, "goalsAgainst": 5, "goalDifference": -2, "points": -1,
+    "statisticsAvailability": "available",
+    "recentForm": { "availability": "unavailable", "reason": "match_coverage_unverified", "results": null }
+  }],
   "page": 1,
-  "pageSize": 20,
-  "hasNextPage": false
+  "pageSize": 1,
+  "hasNextPage": true
 }
 ```
 
-The metadata values above are illustrative; the API preserves persisted values.
-The model stores position and team identity only. Played, wins, draws, losses,
-goals and points are omitted because no corresponding mapped fields exist.
-These statistics are not calculated from matches or represented as fabricated
-zeros. Snapshot retrieval time records when data was retrieved, not necessarily
-when the provider last updated its table.
+## Persistence and operation boundary
 
-For an unavailable snapshot, the response is:
+Migration 20261025172836_CompleteStandingsStatistics adds eight nullable row
+columns, five nullable snapshot dimensions and a snapshot/position/team index.
+It has no defaults or legacy-data backfill. Designer and model snapshot are
+included; the migration has not been applied. Deploying the new reader against
+an unmigrated database is unsupported. Existing migration/deployment NO-GO gates
+remain unchanged.
 
-```json
-{
-  "seasonId": "22222222-2222-2222-2222-222222222222",
-  "snapshot": null,
-  "items": [],
-  "page": 1,
-  "pageSize": 20,
-  "hasNextPage": false
-}
-```
+The new ingestion foundation is an explicit service seam, not an API import
+endpoint, scheduled job or extension of the existing initial importer. Preparation
+resolves existing canonical provider mappings and memberships before constructing
+one complete snapshot. Persistence remains disabled pending guarded PostgreSQL
+atomicity verification; the existing initial-import gate is untouched.
 
-For `?pageSize=101`:
+No database connections, migration execution, provider requests, frontend
+changes, commits or pushes were performed. Runtime execution plans, write
+atomicity and migration execution remain unverified. Offline query translation
+and synthetic fixtures validate the foundation without establishing those claims.
 
-```json
-{
-  "title": "Invalid request.",
-  "status": 400,
-  "errors": { "pageSize": ["Page size must be between 1 and 100."] }
-}
-```
-
-Unexpected failures use the existing sanitized 500 problem response. HTTP request
-cancellation propagates to the reader and EF asynchronous materialization.
-
-## Persistence boundaries
-
-The implementation uses no-tracking scalar projections, server-side snapshot and
-row selection, and bounded row lookahead. It does not load full entity graphs or
-make per-team requests. Existing indexes can narrow by season/snapshot, but newest
-snapshot selection and rank ordering may still sort; large offsets can be costly.
-No new indexes or schema changes are included. Real PostgreSQL execution and query
-plans remain unverified by design.
-
-No migrations, database connections, SQL execution, live harness runs, importer
-writes or security configuration changes are part of this milestone. Existing
-unrelated working-tree changes and disabled-by-default harness controls are preserved.
-
-## Offline verification and reviews
-
-Validated on 2026-10-23 with .NET 10:
-
-| Command | Result |
-| --- | --- |
-| `dotnet test tests/SportStats.UnitTests/SportStats.UnitTests.csproj --no-restore --verbosity minimal` | 1,066 passed |
-| `dotnet test tests/SportStats.IntegrationTests/SportStats.IntegrationTests.csproj --no-restore --filter "Category!=PostgreSQLLive" --verbosity minimal` | 327 passed, including 35 standings API cases |
-| `dotnet test tests/SportStats.ReadOnlyIntegration.OfflineTests/SportStats.ReadOnlyIntegration.OfflineTests.csproj --no-restore --verbosity minimal` | 65 passed |
-
-Reader tests evaluate the query over synthetic snapshots and rows, including
-timestamp and ID ties, season isolation, row ordering, page lookahead and an empty
-latest snapshot that must not fall back to older data. Offline Npgsql translation
-confirms latest-snapshot selection precedes a bounded lateral left join, preserving
-metadata on empty pages. Rejecting connection interceptors enforce no connections
-in reader tests. API tests cover malformed routes, unknown/duplicate parameters,
-sanitized failures and cancellation with synthetic readers.
-
-Independent Backend, Database and QA reviews found no blocking issues. Live
-database correctness and execution plans remain outside this offline evidence;
-Phase 2.9I and migration/deployment NO-GO are unchanged.
+Frontend integration should retain competition/season selection and pagination,
+read nullable fields and availability explicitly, display unverified source/as-of
+information appropriately, and show form unavailable until its coverage gate is
+resolved. No client-side totals or demo substitutions should fill missing data.

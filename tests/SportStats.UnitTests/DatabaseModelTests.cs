@@ -78,7 +78,7 @@ public sealed class DatabaseModelTests
     }
 
     [Fact]
-    public void StandingsPreserveSnapshotsWithoutUnsupportedAggregateColumnsOrUniquePositions()
+    public void StandingsPreserveSnapshotsWithNullableStatisticsAndNonuniquePositions()
     {
         using var context = CreateContext();
         var snapshot = Entity(context.Model, "FootballStandingSnapshot");
@@ -86,8 +86,10 @@ public sealed class DatabaseModelTests
         Assert.Contains(snapshot.GetIndexes(), i => i.Properties.Select(p => p.Name)
             .SequenceEqual(new[] { "SeasonId", "ProviderKey", "TableType", "Scope", "RetrievedAtUtc" }));
         var row = Entity(context.Model, "FootballStandingRow");
-        foreach (var name in new[] { "Played", "Won", "Drawn", "Lost", "GoalsFor", "GoalsAgainst", "GoalDifference", "Points" })
-            Assert.Null(row.FindProperty(name));
+        foreach (var name in new[] { "Played", "Wins", "Draws", "Losses", "GoalsFor", "GoalsAgainst", "GoalDifference", "Points" })
+            Assert.True(row.FindProperty(name)!.IsNullable);
+        foreach (var name in new[] { "Stage", "Group", "ProviderCompetitionId", "ProviderSeasonId", "QueryYear" })
+            Assert.True(snapshot.FindProperty(name)!.IsNullable);
         Assert.DoesNotContain(row.GetIndexes(), i => i.IsUnique && i.Properties.Any(p => p.Name == "Position"));
         Assert.DoesNotContain(row.GetKeys(), k => k.Properties.Any(p => p.Name == "Position"));
         Assert.Contains(row.GetForeignKeys(), f => f.PrincipalEntityType.ClrType.Name == "FootballSeasonTeam");
