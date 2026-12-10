@@ -445,3 +445,37 @@ nothing on stderr.
 reviewed head exactly, including check-constraint text. This contract version
 (`017194d6…48a1`) is the reference for future verification on PostgreSQL 17.x,
 using the wrapper in its header.
+
+## 12. Read-only data check, 2026-12-10
+
+**Approval:** the user approved a read-only data check on `sportstats_test` in
+`sportstats-pg-test`.
+
+**How it ran:** exact `count(*)` per table for the 18 tables in the reviewed
+schema. No row contents were selected. Same wrapper as before:
+
+```sql
+BEGIN TRANSACTION READ ONLY;
+SET LOCAL search_path = pg_catalog;
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '60s';
+-- per-table counts
+ROLLBACK;
+```
+
+Exit code 0. One earlier attempt failed: the operator script generated an empty
+table list, so only a bare `ORDER BY` reached the server, which rejected it with a
+syntax error. Nothing ran in that attempt.
+
+**Result:**
+
+- **All 17 application tables hold 0 rows.** This includes the 5 canonical evidence
+  tables and every platform and football reference table.
+- `platform.__EFMigrationsHistory` holds 4 rows (§9).
+
+**Conclusion:** the target holds the certified head schema (§10–§11) and no data.
+Whoever applied the chain left no synthetic or other rows behind.
+
+**Still not established:** who applied the chain, when, and with which bytes. The
+target remains usable as an empty, schema-certified disposable database for later
+separately approved work, such as synthetic writes and constraint probes.
