@@ -1,0 +1,33 @@
+# Captured by the PG17 catalog contract (586f05bd...fd9e), 2026-12-10, read-only run
+# Target: container sportstats-pg-test / database sportstats_test, server_version_num 170011.
+# pg_get_constraintdef output, one constraint per line (multi-line CASE joined with spaces).
+# Tech Lead review: 26 identical to source after normalization; 2 are standard PG rewrites.
+# The rewrites are BETWEEN -> >= AND <=, single-value IN -> =, and left( -> "left"(. All are equivalent.
+football.checkpoint_matches.CK_checkpoint_matches_distinct_teams => CHECK (("HomeTeamId" <> "AwayTeamId"))
+football.checkpoint_matches.CK_checkpoint_matches_generations => CHECK ((("VersionGeneration" >= 0) AND ("VersionGeneration" <= "CheckpointGeneration")))
+football.coverage_checkpoints.CK_coverage_checkpoints_generations => CHECK ((("Generation" >= 0) AND ("MappingGeneration" >= 0) AND ("ExpectedMatchCount" >= 0)))
+football.coverage_checkpoints.CK_coverage_checkpoints_lifecycle => CHECK ((("ExpiresAtUtc" >= "VerifiedAtUtc") AND ((("InvalidatedAtUtc" IS NULL) AND ("InvalidationReason" IS NULL)) OR (("InvalidatedAtUtc" IS NOT NULL) AND ("InvalidationReason" IS NOT NULL) AND (length("InvalidationReason") > 0))) AND (("SuccessorId" IS NULL) OR (("SuccessorId" <> "Id") AND ("InvalidatedAtUtc" IS NOT NULL)))))
+football.coverage_checkpoints.CK_coverage_checkpoints_scope => CHECK ((("StageKey" = CASE     WHEN ("Stage" IS NULL) THEN 'N'::text     ELSE ('V'::text || "Stage") END) AND ("GroupKey" = CASE     WHEN ("Group" IS NULL) THEN 'N'::text     ELSE ('V'::text || "Group") END)))
+football.ingestion_batches.CK_ingestion_batches_capture => CHECK ((("MatchCaptureCompletedAtUtc" >= "MatchCaptureStartedAtUtc") AND ("StandingsCaptureCompletedAtUtc" >= "StandingsCaptureStartedAtUtc") AND ((octet_length("MatchObservation") >= 1) AND (octet_length("MatchObservation") <= 4194304)) AND ((octet_length("StandingsObservation") >= 1) AND (octet_length("StandingsObservation") <= 4194304))))
+football.ingestion_batches.CK_ingestion_batches_generations => CHECK ((("BaselineGeneration" >= 0) AND ("FinalGeneration" >= "BaselineGeneration")))
+football.ingestion_batches.CK_ingestion_batches_outcome => CHECK (("Outcome" = ANY (ARRAY[0, 1, 2])))
+football.ingestion_batches.CK_ingestion_batches_request_fingerprint => CHECK ((("RequestFingerprint" IS NULL) OR (("RequestFingerprint")::text ~ '^[0-9a-f]{64}$'::text)))
+football.match_versions.CK_match_versions_AwayGoalsPresence => CHECK ((("AwayGoalsPresence" = ANY (ARRAY[0, 1, 2, 3])) AND ((("AwayGoalsPresence" = 2) AND ("AwayGoals" IS NOT NULL)) OR (("AwayGoalsPresence" <> 2) AND ("AwayGoals" IS NULL)))))
+football.match_versions.CK_match_versions_DurationPresence => CHECK ((("DurationPresence" = ANY (ARRAY[0, 1, 2, 3])) AND ((("DurationPresence" = 2) AND ("Duration" IS NOT NULL)) OR (("DurationPresence" <> 2) AND ("Duration" IS NULL)))))
+football.match_versions.CK_match_versions_GroupPresence => CHECK ((("GroupPresence" = ANY (ARRAY[0, 1, 2, 3])) AND ((("GroupPresence" = 2) AND ("Group" IS NOT NULL)) OR (("GroupPresence" <> 2) AND ("Group" IS NULL)))))
+football.match_versions.CK_match_versions_HomeGoalsPresence => CHECK ((("HomeGoalsPresence" = ANY (ARRAY[0, 1, 2, 3])) AND ((("HomeGoalsPresence" = 2) AND ("HomeGoals" IS NOT NULL)) OR (("HomeGoalsPresence" <> 2) AND ("HomeGoals" IS NULL)))))
+football.match_versions.CK_match_versions_KickoffPresence => CHECK ((("KickoffPresence" = ANY (ARRAY[0, 1, 2, 3])) AND ((("KickoffPresence" = 2) AND ("KickoffUtc" IS NOT NULL)) OR (("KickoffPresence" <> 2) AND ("KickoffUtc" IS NULL)))))
+football.match_versions.CK_match_versions_StagePresence => CHECK ((("StagePresence" = ANY (ARRAY[0, 1, 2, 3])) AND ((("StagePresence" = 2) AND ("Stage" IS NOT NULL)) OR (("StagePresence" <> 2) AND ("Stage" IS NULL)))))
+football.match_versions.CK_match_versions_StatusPresence => CHECK ((("StatusPresence" = ANY (ARRAY[0, 1, 2, 3])) AND ((("StatusPresence" = 2) AND ("Status" IS NOT NULL)) OR (("StatusPresence" <> 2) AND ("Status" IS NULL)))))
+football.match_versions.CK_match_versions_duration => CHECK ((("Duration" IS NULL) OR ("Duration" = ANY (ARRAY['REGULAR'::text, 'EXTRA_TIME'::text, 'PENALTY_SHOOTOUT'::text]))))
+football.match_versions.CK_match_versions_finished => CHECK ((("Status" IS DISTINCT FROM 3) OR (("KickoffUtc" IS NOT NULL) AND ("HomeGoals" IS NOT NULL) AND ("AwayGoals" IS NOT NULL) AND ("Duration" IS NOT NULL) AND ("Duration" = 'REGULAR'::text))))
+football.match_versions.CK_match_versions_goals => CHECK (((("HomeGoals" IS NULL) OR ("HomeGoals" >= 0)) AND (("AwayGoals" IS NULL) OR ("AwayGoals" >= 0))))
+football.match_versions.CK_match_versions_identity => CHECK ((("HomeTeamId" <> "AwayTeamId") AND ("ObservationIndex" >= 0) AND ("Generation" >= 0) AND (("PredecessorId" IS NULL) OR ("PredecessorId" <> "Id")) AND ("Disposition" = ANY (ARRAY[0, 1]))))
+football.match_versions.CK_match_versions_stage => CHECK ((("Stage" IS NULL) OR ("Stage" = ANY (ARRAY['REGULAR_SEASON'::text, 'GROUP_STAGE'::text, 'LAST_16'::text, 'QUARTER_FINALS'::text, 'SEMI_FINALS'::text, 'FINAL'::text, 'THIRD_PLACE'::text, 'QUALIFICATION'::text, 'PRELIMINARY_ROUND'::text, 'PLAYOFFS'::text]))))
+football.match_versions.CK_match_versions_status => CHECK ((("Status" IS NULL) OR ("Status" = ANY (ARRAY[0, 1, 2, 3, 4, 5, 6]))))
+football.matches.CK_matches_away_goals => CHECK ((("AwayGoals" IS NULL) OR ("AwayGoals" >= 0)))
+football.matches.CK_matches_distinct_teams => CHECK (("HomeTeamId" <> "AwayTeamId"))
+football.matches.CK_matches_home_goals => CHECK ((("HomeGoals" IS NULL) OR ("HomeGoals" >= 0)))
+football.season_ingestion_state.CK_season_ingestion_state_generation => CHECK (("Generation" >= 0))
+football.season_ingestion_state.CK_season_ingestion_state_scope => CHECK ((("Scope" = 'REGULAR_SEASON'::text) AND ("TableType" = ANY (ARRAY['TOTAL'::text, 'HOME'::text, 'AWAY'::text])) AND ("Stage" = ANY (ARRAY['REGULAR_SEASON'::text, 'GROUP_STAGE'::text, 'LAST_16'::text, 'QUARTER_FINALS'::text, 'SEMI_FINALS'::text, 'FINAL'::text, 'THIRD_PLACE'::text, 'QUALIFICATION'::text, 'PRELIMINARY_ROUND'::text, 'PLAYOFFS'::text])) AND (("GroupKey" = 'N'::text) OR ("left"("GroupKey", 1) = 'V'::text))))
+football.standing_snapshots.CK_standing_snapshots_scope_keys => CHECK ((("StageKey" = CASE     WHEN ("Stage" IS NULL) THEN 'N'::text     ELSE ('V'::text || "Stage") END) AND ("GroupKey" = CASE     WHEN ("Group" IS NULL) THEN 'N'::text     ELSE ('V'::text || "Group") END)))
