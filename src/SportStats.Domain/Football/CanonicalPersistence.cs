@@ -11,6 +11,8 @@ internal static class CanonicalPersistenceGuard
     internal static readonly string[] Stages = ["REGULAR_SEASON", "GROUP_STAGE", "LAST_16", "QUARTER_FINALS", "SEMI_FINALS", "FINAL", "THIRD_PLACE", "QUALIFICATION", "PRELIMINARY_ROUND", "PLAYOFFS"];
     internal static string Text(string value, string name) => !string.IsNullOrWhiteSpace(value)
         ? value : throw new ArgumentException("A value is required.", name);
+    internal static string Text(string value, string name, int maxBytes) => TextByteBounds.Within(Text(value, name), maxBytes)
+        ? value : throw new ArgumentException($"The value exceeds {maxBytes} UTF-8 bytes.", name);
 }
 
 /// <summary>Null group is encoded separately from every real group, including the empty string.</summary>
@@ -31,9 +33,10 @@ public sealed class FootballSeasonIngestionState
     {
         DomainGuard.Football(season);
         Id = DomainGuard.Id(id, nameof(id)); SeasonId = season.Id; CompetitionId = season.CompetitionId;
-        ProviderKey = CanonicalPersistenceGuard.Text(scope.ProviderKey, nameof(scope));
-        TableType = CanonicalPersistenceGuard.Text(scope.TableType, nameof(scope)); Stage = CanonicalPersistenceGuard.Text(scope.Stage, nameof(scope)); GroupKey = scope.GroupKey; Scope = CanonicalPersistenceGuard.Text(scope.Scope, nameof(scope));
+        ProviderKey = CanonicalPersistenceGuard.Text(scope.ProviderKey, nameof(scope), TextByteBounds.ProviderKey);
+        TableType = CanonicalPersistenceGuard.Text(scope.TableType, nameof(scope), TextByteBounds.ScopeToken); Stage = CanonicalPersistenceGuard.Text(scope.Stage, nameof(scope), TextByteBounds.ScopeToken); GroupKey = scope.GroupKey; Scope = CanonicalPersistenceGuard.Text(scope.Scope, nameof(scope), TextByteBounds.ScopeToken);
         if (TableType is not ("TOTAL" or "HOME" or "AWAY") || !CanonicalPersistenceGuard.Stages.Contains(Stage, StringComparer.Ordinal) || Scope != "REGULAR_SEASON") throw new ArgumentException("Unsupported ingestion table scope.", nameof(scope));
+        if (scope.Group is not null && !TextByteBounds.Within(scope.Group, TextByteBounds.Group)) throw new ArgumentException($"The group exceeds {TextByteBounds.Group} UTF-8 bytes.", nameof(scope));
         if (generation < 0) throw new ArgumentOutOfRangeException(nameof(generation));
         Generation = generation; CurrentCheckpointId = currentCheckpointId; ManifestBaselineId = manifestBaselineId;
     }
@@ -79,7 +82,7 @@ public sealed class FootballIngestionBatch
     {
         Id = DomainGuard.Id(id, nameof(id)); StateId = state.Id; SeasonId = state.SeasonId; ProviderKey = state.ProviderKey;
         TableType = state.TableType; Scope = state.Scope; Stage = state.Stage; GroupKey = state.GroupKey;
-        IdempotencyKey = CanonicalPersistenceGuard.Text(idempotencyKey, nameof(idempotencyKey)); Profile = CanonicalPersistenceGuard.Text(profile, nameof(profile));
+        IdempotencyKey = CanonicalPersistenceGuard.Text(idempotencyKey, nameof(idempotencyKey), TextByteBounds.IdempotencyKey); Profile = CanonicalPersistenceGuard.Text(profile, nameof(profile));
         ProviderCompetitionId = CanonicalPersistenceGuard.Text(providerCompetitionId, nameof(providerCompetitionId)); ProviderSeasonId = CanonicalPersistenceGuard.Text(providerSeasonId, nameof(providerSeasonId));
         PolicyVersion = CanonicalPersistenceGuard.Text(policyVersion, nameof(policyVersion));
         ValidateCapture(matches); ValidateCapture(standings);
@@ -150,7 +153,7 @@ public sealed class FootballMatchVersion
         if (match.SeasonId != batch.SeasonId) throw new ArgumentException("Match and batch season must agree.");
         Id = DomainGuard.Id(id, nameof(id)); BatchId = batch.Id; StateId = batch.StateId; SeasonId = batch.SeasonId; ProviderKey = batch.ProviderKey;
         MatchId = match.Id; HomeTeamId = match.HomeTeamId; AwayTeamId = match.AwayTeamId;
-        IdentityScope = CanonicalPersistenceGuard.Text(identityScope, nameof(identityScope)); ProviderMatchId = CanonicalPersistenceGuard.Text(providerMatchId, nameof(providerMatchId));
+        IdentityScope = CanonicalPersistenceGuard.Text(identityScope, nameof(identityScope), TextByteBounds.IdentityScope); ProviderMatchId = CanonicalPersistenceGuard.Text(providerMatchId, nameof(providerMatchId), TextByteBounds.ProviderMatchId);
         if (observationIndex < 0) throw new ArgumentOutOfRangeException(nameof(observationIndex)); ObservationIndex = observationIndex;
         Check(fields.KickoffPresence, fields.KickoffUtc); Check(fields.StatusPresence, fields.Status); Check(fields.HomeGoalsPresence, fields.HomeGoals); Check(fields.AwayGoalsPresence, fields.AwayGoals);
         Check(fields.DurationPresence, fields.Duration); Check(fields.StagePresence, fields.Stage); Check(fields.GroupPresence, fields.Group);

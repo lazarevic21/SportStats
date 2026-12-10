@@ -6,7 +6,7 @@ public sealed class Sport
     public Sport(Guid id, string code, string name)
     {
         Id = DomainGuard.Id(id, nameof(id));
-        Code = DomainGuard.Text(code, nameof(code));
+        Code = DomainGuard.Text(code, nameof(code), TextByteBounds.SportCode);
         Name = DomainGuard.Text(name, nameof(name));
     }
     public Sport(string code, string name) : this(Guid.NewGuid(), code, name) { }

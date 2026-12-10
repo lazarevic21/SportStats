@@ -10,7 +10,7 @@ public sealed class Season
         Id = DomainGuard.Id(id, nameof(id));
         Competition = competition;
         CompetitionId = competition.Id;
-        Key = DomainGuard.Text(key, nameof(key));
+        Key = DomainGuard.Text(key, nameof(key), TextByteBounds.SeasonKey);
         StartDate = startDate;
         EndDate = endDate;
     }

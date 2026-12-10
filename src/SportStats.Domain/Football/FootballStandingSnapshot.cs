@@ -13,12 +13,12 @@ public sealed class FootballStandingSnapshot
         Id = DomainGuard.Id(id, nameof(id));
         Season = season;
         SeasonId = season.Id;
-        ProviderKey = DomainGuard.Text(providerKey, nameof(providerKey));
+        ProviderKey = DomainGuard.Text(providerKey, nameof(providerKey), TextByteBounds.ProviderKey);
         RetrievedAtUtc = DomainGuard.Utc(retrievedAtUtc, nameof(retrievedAtUtc));
-        TableType = DomainGuard.Text(tableType, nameof(tableType));
-        Scope = DomainGuard.Text(scope, nameof(scope));
-        Stage = stage is null ? null : DomainGuard.Text(stage, nameof(stage));
-        Group = group is null ? null : DomainGuard.Text(group, nameof(group));
+        TableType = DomainGuard.Text(tableType, nameof(tableType), TextByteBounds.ScopeToken);
+        Scope = DomainGuard.Text(scope, nameof(scope), TextByteBounds.ScopeToken);
+        Stage = stage is null ? null : DomainGuard.Text(stage, nameof(stage), TextByteBounds.ScopeToken);
+        Group = group is null ? null : DomainGuard.Text(group, nameof(group), TextByteBounds.Group);
         StageKey = Stage is null ? "N" : "V" + Stage;
         GroupKey = Group is null ? "N" : "V" + Group;
         ProviderCompetitionId = providerCompetitionId is null ? null : DomainGuard.Text(providerCompetitionId, nameof(providerCompetitionId));

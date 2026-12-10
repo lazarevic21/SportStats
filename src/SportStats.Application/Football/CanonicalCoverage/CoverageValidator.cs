@@ -1,3 +1,5 @@
+using SportStats.Domain;
+
 namespace SportStats.Application.Football.Coverage;
 
 /// <summary>Offline, bounded validation. Performs no reads, writes, provider requests or activation.</summary>
@@ -30,10 +32,10 @@ public static class CoverageValidator
             || manifest.Fixtures.Count > MaximumFixtures || request.Observations.Count > MaximumFixtures)
         { reasons.Add("invalid_bounds"); return Result(CoverageState.Rejected); }
         var scope = p.Scope;
-        if (!Token(scope.ProviderKey) || !Token(scope.ProviderCompetitionId) || !Token(scope.ProviderSeasonId)
+        if (!Token(scope.ProviderKey, TextByteBounds.ProviderKey) || !Token(scope.ProviderCompetitionId) || !Token(scope.ProviderSeasonId)
             || scope.QueryYear < 1 || scope.CompetitionId == Guid.Empty || scope.SeasonId == Guid.Empty
-            || !Token(scope.TableType) || !Token(scope.Scope) || !Token(scope.Stage)
-            || scope.Group is not null && !Token(scope.Group)) reasons.Add("invalid_scope");
+            || !Token(scope.TableType, TextByteBounds.ScopeToken) || !Token(scope.Scope, TextByteBounds.ScopeToken) || !Token(scope.Stage, TextByteBounds.ScopeToken)
+            || scope.Group is not null && !Token(scope.Group, TextByteBounds.Group)) reasons.Add("invalid_scope");
         if (manifest.Scope != scope || snapshot.Scope != scope) reasons.Add("scope_mismatch");
         if (manifest.ManifestId == Guid.Empty || snapshot.SnapshotId == Guid.Empty) reasons.Add("missing_evidence_identity");
         CheckState(manifest.State, "manifest", reasons);
@@ -165,10 +167,10 @@ public static class CoverageValidator
         if (state != EvidenceState.Verified) reasons.Add(prefix + (state == EvidenceState.Invalidated ? "_invalidated"
             : state == EvidenceState.Unverified ? "_unverified" : "_rejected"));
     }
-    private static bool Token(string? value) => value is { Length: > 0 and <= 128 }
+    private static bool Token(string? value, int maxBytes = 128) => value is { Length: > 0 } && value.Length <= maxBytes
         && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or ':' or '/');
     private static bool ValidIdentity(FixtureIdentity? f, IReadOnlyDictionary<Guid, string> teams) => f is not null
-        && f.MatchId != Guid.Empty && Token(f.ProviderMatchId) && f.HomeTeamId != f.AwayTeamId
+        && f.MatchId != Guid.Empty && Token(f.ProviderMatchId, TextByteBounds.ProviderMatchId) && f.HomeTeamId != f.AwayTeamId
         && teams.TryGetValue(f.HomeTeamId, out var home) && home == f.ProviderHomeTeamId
         && teams.TryGetValue(f.AwayTeamId, out var away) && away == f.ProviderAwayTeamId;
     private static void Add(long[] t, int goals, int against)

@@ -1,3 +1,5 @@
+using SportStats.Domain;
+
 namespace SportStats.Infrastructure.Persistence;
 
 // IdentityScope is an opaque application key, pending validation of provider scope rules.
@@ -65,5 +67,8 @@ internal static class IdentityGuard
         ArgumentException.ThrowIfNullOrWhiteSpace(providerKey);
         ArgumentException.ThrowIfNullOrWhiteSpace(identityScope);
         ArgumentException.ThrowIfNullOrWhiteSpace(externalId);
+        if (!TextByteBounds.Within(providerKey, TextByteBounds.ProviderKey)) throw new ArgumentException($"The value exceeds {TextByteBounds.ProviderKey} UTF-8 bytes.", nameof(providerKey));
+        if (!TextByteBounds.Within(identityScope, TextByteBounds.IdentityScope)) throw new ArgumentException($"The value exceeds {TextByteBounds.IdentityScope} UTF-8 bytes.", nameof(identityScope));
+        if (!TextByteBounds.Within(externalId, TextByteBounds.ExternalId)) throw new ArgumentException($"The value exceeds {TextByteBounds.ExternalId} UTF-8 bytes.", nameof(externalId));
     }
 }

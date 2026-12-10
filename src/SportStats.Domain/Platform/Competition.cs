@@ -9,7 +9,7 @@ public sealed class Competition
         Id = DomainGuard.Id(id, nameof(id));
         Sport = sport;
         SportId = sport.Id;
-        Code = DomainGuard.Text(code, nameof(code));
+        Code = DomainGuard.Text(code, nameof(code), TextByteBounds.CompetitionCode);
         Name = DomainGuard.Text(name, nameof(name));
     }
     public Competition(Sport sport, string code, string name) : this(Guid.NewGuid(), sport, code, name) { }
