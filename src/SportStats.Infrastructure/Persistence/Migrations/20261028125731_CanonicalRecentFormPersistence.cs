@@ -61,6 +61,12 @@ namespace SportStats.Infrastructure.Persistence.Migrations
                 oldType: "text",
                 oldNullable: true);
 
+            migrationBuilder.AddCheckConstraint(
+                name: "CK_standing_snapshots_scope_keys",
+                schema: "football",
+                table: "standing_snapshots",
+                sql: "\"StageKey\" = CASE WHEN \"Stage\" IS NULL THEN 'N' ELSE 'V' || \"Stage\" END AND \"GroupKey\" = CASE WHEN \"Group\" IS NULL THEN 'N' ELSE 'V' || \"Group\" END");
+
             migrationBuilder.AddUniqueConstraint(
                 name: "AK_standing_snapshots_Id_SeasonId_ProviderKey_TableType_Scope_~",
                 schema: "football",
@@ -78,95 +84,6 @@ namespace SportStats.Infrastructure.Persistence.Migrations
                 schema: "football",
                 table: "matches",
                 columns: new[] { "Id", "SeasonId", "HomeTeamId", "AwayTeamId" });
-
-            migrationBuilder.CreateTable(
-                name: "checkpoint_matches",
-                schema: "football",
-                columns: table => new
-                {
-                    CheckpointId = table.Column<Guid>(type: "uuid", nullable: false),
-                    MatchId = table.Column<Guid>(type: "uuid", nullable: false),
-                    CheckpointGeneration = table.Column<long>(type: "bigint", nullable: false),
-                    VersionGeneration = table.Column<long>(type: "bigint", nullable: false),
-                    StateId = table.Column<Guid>(type: "uuid", nullable: false),
-                    SeasonId = table.Column<Guid>(type: "uuid", nullable: false),
-                    ProviderKey = table.Column<string>(type: "text", nullable: false),
-                    MatchVersionId = table.Column<Guid>(type: "uuid", nullable: false),
-                    HomeTeamId = table.Column<Guid>(type: "uuid", nullable: false),
-                    AwayTeamId = table.Column<Guid>(type: "uuid", nullable: false),
-                    IdentityScope = table.Column<string>(type: "text", nullable: false),
-                    ProviderMatchId = table.Column<string>(type: "text", nullable: false)
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_checkpoint_matches", x => new { x.CheckpointId, x.MatchId });
-                    table.CheckConstraint("CK_checkpoint_matches_distinct_teams", "\"HomeTeamId\" <> \"AwayTeamId\"");
-                    table.CheckConstraint("CK_checkpoint_matches_generations", "\"VersionGeneration\" >= 0 AND \"VersionGeneration\" <= \"CheckpointGeneration\"");
-                });
-
-            migrationBuilder.CreateTable(
-                name: "coverage_checkpoints",
-                schema: "football",
-                columns: table => new
-                {
-                    Id = table.Column<Guid>(type: "uuid", nullable: false),
-                    StateId = table.Column<Guid>(type: "uuid", nullable: false),
-                    SeasonId = table.Column<Guid>(type: "uuid", nullable: false),
-                    ProviderKey = table.Column<string>(type: "text", nullable: false),
-                    BatchId = table.Column<Guid>(type: "uuid", nullable: false),
-                    SnapshotId = table.Column<Guid>(type: "uuid", nullable: false),
-                    TableType = table.Column<string>(type: "text", nullable: false),
-                    Scope = table.Column<string>(type: "text", nullable: false),
-                    Stage = table.Column<string>(type: "text", nullable: false),
-                    StageKey = table.Column<string>(type: "text", nullable: false),
-                    Group = table.Column<string>(type: "text", nullable: true),
-                    GroupKey = table.Column<string>(type: "text", nullable: false),
-                    Generation = table.Column<long>(type: "bigint", nullable: false),
-                    MappingGeneration = table.Column<long>(type: "bigint", nullable: false),
-                    ManifestVersion = table.Column<string>(type: "text", nullable: false),
-                    ManifestBaselineId = table.Column<Guid>(type: "uuid", nullable: true),
-                    PolicyVersion = table.Column<string>(type: "text", nullable: false),
-                    CutoffUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
-                    CutoffMeaning = table.Column<string>(type: "text", nullable: false),
-                    VerifiedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
-                    ExpiresAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
-                    ExpectedMatchCount = table.Column<int>(type: "integer", nullable: false),
-                    Complete = table.Column<bool>(type: "boolean", nullable: false),
-                    Reconciled = table.Column<bool>(type: "boolean", nullable: false),
-                    InvalidatedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
-                    InvalidationReason = table.Column<string>(type: "text", nullable: true),
-                    SuccessorId = table.Column<Guid>(type: "uuid", nullable: true)
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_coverage_checkpoints", x => x.Id);
-                    table.UniqueConstraint("AK_coverage_checkpoints_Id_StateId_SeasonId_ProviderKey", x => new { x.Id, x.StateId, x.SeasonId, x.ProviderKey });
-                    table.UniqueConstraint("AK_coverage_checkpoints_Id_StateId_SeasonId_ProviderKey_Genera~", x => new { x.Id, x.StateId, x.SeasonId, x.ProviderKey, x.Generation });
-                    table.CheckConstraint("CK_coverage_checkpoints_generations", "\"Generation\" >= 0 AND \"MappingGeneration\" >= 0 AND \"ExpectedMatchCount\" >= 0");
-                    table.CheckConstraint("CK_coverage_checkpoints_lifecycle", "\"ExpiresAtUtc\" >= \"VerifiedAtUtc\" AND ((\"InvalidatedAtUtc\" IS NULL AND \"InvalidationReason\" IS NULL) OR (\"InvalidatedAtUtc\" IS NOT NULL AND \"InvalidationReason\" IS NOT NULL AND length(\"InvalidationReason\") > 0)) AND (\"SuccessorId\" IS NULL OR (\"SuccessorId\" <> \"Id\" AND \"InvalidatedAtUtc\" IS NOT NULL))");
-                    table.CheckConstraint("CK_coverage_checkpoints_scope", "\"StageKey\" = CASE WHEN \"Stage\" IS NULL THEN 'N' ELSE 'V' || \"Stage\" END AND \"GroupKey\" = CASE WHEN \"Group\" IS NULL THEN 'N' ELSE 'V' || \"Group\" END");
-                    table.ForeignKey(
-                        name: "FK_coverage_checkpoints_coverage_checkpoints_ManifestBaselineI~",
-                        columns: x => new { x.ManifestBaselineId, x.StateId, x.SeasonId, x.ProviderKey },
-                        principalSchema: "football",
-                        principalTable: "coverage_checkpoints",
-                        principalColumns: new[] { "Id", "StateId", "SeasonId", "ProviderKey" },
-                        onDelete: ReferentialAction.Restrict);
-                    table.ForeignKey(
-                        name: "FK_coverage_checkpoints_coverage_checkpoints_SuccessorId_State~",
-                        columns: x => new { x.SuccessorId, x.StateId, x.SeasonId, x.ProviderKey },
-                        principalSchema: "football",
-                        principalTable: "coverage_checkpoints",
-                        principalColumns: new[] { "Id", "StateId", "SeasonId", "ProviderKey" },
-                        onDelete: ReferentialAction.Restrict);
-                    table.ForeignKey(
-                        name: "FK_coverage_checkpoints_standing_snapshots_SnapshotId_SeasonId~",
-                        columns: x => new { x.SnapshotId, x.SeasonId, x.ProviderKey, x.TableType, x.Scope, x.StageKey, x.GroupKey },
-                        principalSchema: "football",
-                        principalTable: "standing_snapshots",
-                        principalColumns: new[] { "Id", "SeasonId", "ProviderKey", "TableType", "Scope", "StageKey", "GroupKey" },
-                        onDelete: ReferentialAction.Restrict);
-                });
 
             migrationBuilder.CreateTable(
                 name: "season_ingestion_state",
@@ -192,20 +109,6 @@ namespace SportStats.Infrastructure.Persistence.Migrations
                     table.CheckConstraint("CK_season_ingestion_state_generation", "\"Generation\" >= 0");
                     table.CheckConstraint("CK_season_ingestion_state_scope", "\"Scope\" IN ('REGULAR_SEASON') AND \"TableType\" IN ('TOTAL','HOME','AWAY') AND \"Stage\" IN ('REGULAR_SEASON','GROUP_STAGE','LAST_16','QUARTER_FINALS','SEMI_FINALS','FINAL','THIRD_PLACE','QUALIFICATION','PRELIMINARY_ROUND','PLAYOFFS') AND (\"GroupKey\" = 'N' OR left(\"GroupKey\",1) = 'V')");
                     table.ForeignKey(
-                        name: "FK_season_ingestion_state_coverage_checkpoints_CurrentCheckpoi~",
-                        columns: x => new { x.CurrentCheckpointId, x.Id, x.SeasonId, x.ProviderKey, x.Generation },
-                        principalSchema: "football",
-                        principalTable: "coverage_checkpoints",
-                        principalColumns: new[] { "Id", "StateId", "SeasonId", "ProviderKey", "Generation" },
-                        onDelete: ReferentialAction.Restrict);
-                    table.ForeignKey(
-                        name: "FK_season_ingestion_state_coverage_checkpoints_ManifestBaselin~",
-                        columns: x => new { x.ManifestBaselineId, x.Id, x.SeasonId, x.ProviderKey },
-                        principalSchema: "football",
-                        principalTable: "coverage_checkpoints",
-                        principalColumns: new[] { "Id", "StateId", "SeasonId", "ProviderKey" },
-                        onDelete: ReferentialAction.Restrict);
-                    table.ForeignKey(
                         name: "FK_season_ingestion_state_seasons_SeasonId_CompetitionId",
                         columns: x => new { x.SeasonId, x.CompetitionId },
                         principalSchema: "platform",
@@ -213,6 +116,31 @@ namespace SportStats.Infrastructure.Persistence.Migrations
                         principalColumns: new[] { "Id", "CompetitionId" },
                         onDelete: ReferentialAction.Restrict);
                 });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_season_ingestion_state_CurrentCheckpointId_Id_SeasonId_Prov~",
+                schema: "football",
+                table: "season_ingestion_state",
+                columns: new[] { "CurrentCheckpointId", "Id", "SeasonId", "ProviderKey", "Generation" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_season_ingestion_state_ManifestBaselineId_Id_SeasonId_Provi~",
+                schema: "football",
+                table: "season_ingestion_state",
+                columns: new[] { "ManifestBaselineId", "Id", "SeasonId", "ProviderKey" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_season_ingestion_state_SeasonId_CompetitionId",
+                schema: "football",
+                table: "season_ingestion_state",
+                columns: new[] { "SeasonId", "CompetitionId" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_season_ingestion_state_SeasonId_ProviderKey_TableType_Scope~",
+                schema: "football",
+                table: "season_ingestion_state",
+                columns: new[] { "SeasonId", "ProviderKey", "TableType", "Scope", "Stage", "GroupKey" },
+                unique: true);
 
             migrationBuilder.CreateTable(
                 name: "ingestion_batches",
@@ -267,6 +195,19 @@ namespace SportStats.Infrastructure.Persistence.Migrations
                         principalColumns: new[] { "Id", "SeasonId", "ProviderKey", "TableType", "Scope", "Stage", "GroupKey" },
                         onDelete: ReferentialAction.Restrict);
                 });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_ingestion_batches_StateId_IdempotencyKey",
+                schema: "football",
+                table: "ingestion_batches",
+                columns: new[] { "StateId", "IdempotencyKey" },
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_ingestion_batches_StateId_SeasonId_ProviderKey_TableType_Sc~",
+                schema: "football",
+                table: "ingestion_batches",
+                columns: new[] { "StateId", "SeasonId", "ProviderKey", "TableType", "Scope", "Stage", "GroupKey" });
 
             migrationBuilder.CreateTable(
                 name: "match_versions",
@@ -358,75 +299,6 @@ namespace SportStats.Infrastructure.Persistence.Migrations
                         onDelete: ReferentialAction.Restrict);
                 });
 
-            migrationBuilder.AddCheckConstraint(
-                name: "CK_standing_snapshots_scope_keys",
-                schema: "football",
-                table: "standing_snapshots",
-                sql: "\"StageKey\" = CASE WHEN \"Stage\" IS NULL THEN 'N' ELSE 'V' || \"Stage\" END AND \"GroupKey\" = CASE WHEN \"Group\" IS NULL THEN 'N' ELSE 'V' || \"Group\" END");
-
-            migrationBuilder.CreateIndex(
-                name: "IX_checkpoint_matches_CheckpointId_ProviderKey_IdentityScope_P~",
-                schema: "football",
-                table: "checkpoint_matches",
-                columns: new[] { "CheckpointId", "ProviderKey", "IdentityScope", "ProviderMatchId" },
-                unique: true);
-
-            migrationBuilder.CreateIndex(
-                name: "IX_checkpoint_matches_CheckpointId_StateId_SeasonId_ProviderKe~",
-                schema: "football",
-                table: "checkpoint_matches",
-                columns: new[] { "CheckpointId", "StateId", "SeasonId", "ProviderKey", "CheckpointGeneration" });
-
-            migrationBuilder.CreateIndex(
-                name: "IX_checkpoint_matches_MatchVersionId_StateId_SeasonId_Provider~",
-                schema: "football",
-                table: "checkpoint_matches",
-                columns: new[] { "MatchVersionId", "StateId", "SeasonId", "ProviderKey", "MatchId", "HomeTeamId", "AwayTeamId", "IdentityScope", "ProviderMatchId", "VersionGeneration" });
-
-            migrationBuilder.CreateIndex(
-                name: "IX_coverage_checkpoints_BatchId_StateId_SeasonId_ProviderKey_T~",
-                schema: "football",
-                table: "coverage_checkpoints",
-                columns: new[] { "BatchId", "StateId", "SeasonId", "ProviderKey", "TableType", "Scope", "Stage", "GroupKey", "Generation" });
-
-            migrationBuilder.CreateIndex(
-                name: "IX_coverage_checkpoints_ManifestBaselineId_StateId_SeasonId_Pr~",
-                schema: "football",
-                table: "coverage_checkpoints",
-                columns: new[] { "ManifestBaselineId", "StateId", "SeasonId", "ProviderKey" });
-
-            migrationBuilder.CreateIndex(
-                name: "IX_coverage_checkpoints_SnapshotId_SeasonId_ProviderKey_TableT~",
-                schema: "football",
-                table: "coverage_checkpoints",
-                columns: new[] { "SnapshotId", "SeasonId", "ProviderKey", "TableType", "Scope", "StageKey", "GroupKey" });
-
-            migrationBuilder.CreateIndex(
-                name: "IX_coverage_checkpoints_StateId_Generation",
-                schema: "football",
-                table: "coverage_checkpoints",
-                columns: new[] { "StateId", "Generation" },
-                unique: true);
-
-            migrationBuilder.CreateIndex(
-                name: "IX_coverage_checkpoints_SuccessorId_StateId_SeasonId_ProviderK~",
-                schema: "football",
-                table: "coverage_checkpoints",
-                columns: new[] { "SuccessorId", "StateId", "SeasonId", "ProviderKey" });
-
-            migrationBuilder.CreateIndex(
-                name: "IX_ingestion_batches_StateId_IdempotencyKey",
-                schema: "football",
-                table: "ingestion_batches",
-                columns: new[] { "StateId", "IdempotencyKey" },
-                unique: true);
-
-            migrationBuilder.CreateIndex(
-                name: "IX_ingestion_batches_StateId_SeasonId_ProviderKey_TableType_Sc~",
-                schema: "football",
-                table: "ingestion_batches",
-                columns: new[] { "StateId", "SeasonId", "ProviderKey", "TableType", "Scope", "Stage", "GroupKey" });
-
             migrationBuilder.CreateIndex(
                 name: "IX_match_versions_BatchId_IdentityScope_ProviderMatchId",
                 schema: "football",
@@ -484,59 +356,184 @@ namespace SportStats.Infrastructure.Persistence.Migrations
                 table: "match_versions",
                 columns: new[] { "StateId", "MatchId", "Generation" });
 
-            migrationBuilder.CreateIndex(
-                name: "IX_season_ingestion_state_CurrentCheckpointId_Id_SeasonId_Prov~",
+            migrationBuilder.CreateTable(
+                name: "coverage_checkpoints",
                 schema: "football",
-                table: "season_ingestion_state",
-                columns: new[] { "CurrentCheckpointId", "Id", "SeasonId", "ProviderKey", "Generation" });
+                columns: table => new
+                {
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    StateId = table.Column<Guid>(type: "uuid", nullable: false),
+                    SeasonId = table.Column<Guid>(type: "uuid", nullable: false),
+                    ProviderKey = table.Column<string>(type: "text", nullable: false),
+                    BatchId = table.Column<Guid>(type: "uuid", nullable: false),
+                    SnapshotId = table.Column<Guid>(type: "uuid", nullable: false),
+                    TableType = table.Column<string>(type: "text", nullable: false),
+                    Scope = table.Column<string>(type: "text", nullable: false),
+                    Stage = table.Column<string>(type: "text", nullable: false),
+                    StageKey = table.Column<string>(type: "text", nullable: false),
+                    Group = table.Column<string>(type: "text", nullable: true),
+                    GroupKey = table.Column<string>(type: "text", nullable: false),
+                    Generation = table.Column<long>(type: "bigint", nullable: false),
+                    MappingGeneration = table.Column<long>(type: "bigint", nullable: false),
+                    ManifestVersion = table.Column<string>(type: "text", nullable: false),
+                    ManifestBaselineId = table.Column<Guid>(type: "uuid", nullable: true),
+                    PolicyVersion = table.Column<string>(type: "text", nullable: false),
+                    CutoffUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                    CutoffMeaning = table.Column<string>(type: "text", nullable: false),
+                    VerifiedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                    ExpiresAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                    ExpectedMatchCount = table.Column<int>(type: "integer", nullable: false),
+                    Complete = table.Column<bool>(type: "boolean", nullable: false),
+                    Reconciled = table.Column<bool>(type: "boolean", nullable: false),
+                    InvalidatedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    InvalidationReason = table.Column<string>(type: "text", nullable: true),
+                    SuccessorId = table.Column<Guid>(type: "uuid", nullable: true)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_coverage_checkpoints", x => x.Id);
+                    table.UniqueConstraint("AK_coverage_checkpoints_Id_StateId_SeasonId_ProviderKey", x => new { x.Id, x.StateId, x.SeasonId, x.ProviderKey });
+                    table.UniqueConstraint("AK_coverage_checkpoints_Id_StateId_SeasonId_ProviderKey_Genera~", x => new { x.Id, x.StateId, x.SeasonId, x.ProviderKey, x.Generation });
+                    table.CheckConstraint("CK_coverage_checkpoints_generations", "\"Generation\" >= 0 AND \"MappingGeneration\" >= 0 AND \"ExpectedMatchCount\" >= 0");
+                    table.CheckConstraint("CK_coverage_checkpoints_lifecycle", "\"ExpiresAtUtc\" >= \"VerifiedAtUtc\" AND ((\"InvalidatedAtUtc\" IS NULL AND \"InvalidationReason\" IS NULL) OR (\"InvalidatedAtUtc\" IS NOT NULL AND \"InvalidationReason\" IS NOT NULL AND length(\"InvalidationReason\") > 0)) AND (\"SuccessorId\" IS NULL OR (\"SuccessorId\" <> \"Id\" AND \"InvalidatedAtUtc\" IS NOT NULL))");
+                    table.CheckConstraint("CK_coverage_checkpoints_scope", "\"StageKey\" = CASE WHEN \"Stage\" IS NULL THEN 'N' ELSE 'V' || \"Stage\" END AND \"GroupKey\" = CASE WHEN \"Group\" IS NULL THEN 'N' ELSE 'V' || \"Group\" END");
+                    table.ForeignKey(
+                        name: "FK_coverage_checkpoints_coverage_checkpoints_ManifestBaselineI~",
+                        columns: x => new { x.ManifestBaselineId, x.StateId, x.SeasonId, x.ProviderKey },
+                        principalSchema: "football",
+                        principalTable: "coverage_checkpoints",
+                        principalColumns: new[] { "Id", "StateId", "SeasonId", "ProviderKey" },
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_coverage_checkpoints_coverage_checkpoints_SuccessorId_State~",
+                        columns: x => new { x.SuccessorId, x.StateId, x.SeasonId, x.ProviderKey },
+                        principalSchema: "football",
+                        principalTable: "coverage_checkpoints",
+                        principalColumns: new[] { "Id", "StateId", "SeasonId", "ProviderKey" },
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_coverage_checkpoints_ingestion_batches_BatchId_StateId_Seas~",
+                        columns: x => new { x.BatchId, x.StateId, x.SeasonId, x.ProviderKey, x.TableType, x.Scope, x.Stage, x.GroupKey, x.Generation },
+                        principalSchema: "football",
+                        principalTable: "ingestion_batches",
+                        principalColumns: new[] { "Id", "StateId", "SeasonId", "ProviderKey", "TableType", "Scope", "Stage", "GroupKey", "FinalGeneration" },
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_coverage_checkpoints_standing_snapshots_SnapshotId_SeasonId~",
+                        columns: x => new { x.SnapshotId, x.SeasonId, x.ProviderKey, x.TableType, x.Scope, x.StageKey, x.GroupKey },
+                        principalSchema: "football",
+                        principalTable: "standing_snapshots",
+                        principalColumns: new[] { "Id", "SeasonId", "ProviderKey", "TableType", "Scope", "StageKey", "GroupKey" },
+                        onDelete: ReferentialAction.Restrict);
+                });
 
             migrationBuilder.CreateIndex(
-                name: "IX_season_ingestion_state_ManifestBaselineId_Id_SeasonId_Provi~",
+                name: "IX_coverage_checkpoints_BatchId_StateId_SeasonId_ProviderKey_T~",
                 schema: "football",
-                table: "season_ingestion_state",
-                columns: new[] { "ManifestBaselineId", "Id", "SeasonId", "ProviderKey" });
+                table: "coverage_checkpoints",
+                columns: new[] { "BatchId", "StateId", "SeasonId", "ProviderKey", "TableType", "Scope", "Stage", "GroupKey", "Generation" });
 
             migrationBuilder.CreateIndex(
-                name: "IX_season_ingestion_state_SeasonId_CompetitionId",
+                name: "IX_coverage_checkpoints_ManifestBaselineId_StateId_SeasonId_Pr~",
                 schema: "football",
-                table: "season_ingestion_state",
-                columns: new[] { "SeasonId", "CompetitionId" });
+                table: "coverage_checkpoints",
+                columns: new[] { "ManifestBaselineId", "StateId", "SeasonId", "ProviderKey" });
 
             migrationBuilder.CreateIndex(
-                name: "IX_season_ingestion_state_SeasonId_ProviderKey_TableType_Scope~",
+                name: "IX_coverage_checkpoints_SnapshotId_SeasonId_ProviderKey_TableT~",
                 schema: "football",
-                table: "season_ingestion_state",
-                columns: new[] { "SeasonId", "ProviderKey", "TableType", "Scope", "Stage", "GroupKey" },
+                table: "coverage_checkpoints",
+                columns: new[] { "SnapshotId", "SeasonId", "ProviderKey", "TableType", "Scope", "StageKey", "GroupKey" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_coverage_checkpoints_StateId_Generation",
+                schema: "football",
+                table: "coverage_checkpoints",
+                columns: new[] { "StateId", "Generation" },
                 unique: true);
 
-            migrationBuilder.AddForeignKey(
-                name: "FK_checkpoint_matches_coverage_checkpoints_CheckpointId_StateI~",
+            migrationBuilder.CreateIndex(
+                name: "IX_coverage_checkpoints_SuccessorId_StateId_SeasonId_ProviderK~",
+                schema: "football",
+                table: "coverage_checkpoints",
+                columns: new[] { "SuccessorId", "StateId", "SeasonId", "ProviderKey" });
+
+            migrationBuilder.CreateTable(
+                name: "checkpoint_matches",
+                schema: "football",
+                columns: table => new
+                {
+                    CheckpointId = table.Column<Guid>(type: "uuid", nullable: false),
+                    MatchId = table.Column<Guid>(type: "uuid", nullable: false),
+                    CheckpointGeneration = table.Column<long>(type: "bigint", nullable: false),
+                    VersionGeneration = table.Column<long>(type: "bigint", nullable: false),
+                    StateId = table.Column<Guid>(type: "uuid", nullable: false),
+                    SeasonId = table.Column<Guid>(type: "uuid", nullable: false),
+                    ProviderKey = table.Column<string>(type: "text", nullable: false),
+                    MatchVersionId = table.Column<Guid>(type: "uuid", nullable: false),
+                    HomeTeamId = table.Column<Guid>(type: "uuid", nullable: false),
+                    AwayTeamId = table.Column<Guid>(type: "uuid", nullable: false),
+                    IdentityScope = table.Column<string>(type: "text", nullable: false),
+                    ProviderMatchId = table.Column<string>(type: "text", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_checkpoint_matches", x => new { x.CheckpointId, x.MatchId });
+                    table.CheckConstraint("CK_checkpoint_matches_distinct_teams", "\"HomeTeamId\" <> \"AwayTeamId\"");
+                    table.CheckConstraint("CK_checkpoint_matches_generations", "\"VersionGeneration\" >= 0 AND \"VersionGeneration\" <= \"CheckpointGeneration\"");
+                    table.ForeignKey(
+                        name: "FK_checkpoint_matches_coverage_checkpoints_CheckpointId_StateI~",
+                        columns: x => new { x.CheckpointId, x.StateId, x.SeasonId, x.ProviderKey, x.CheckpointGeneration },
+                        principalSchema: "football",
+                        principalTable: "coverage_checkpoints",
+                        principalColumns: new[] { "Id", "StateId", "SeasonId", "ProviderKey", "Generation" },
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_checkpoint_matches_match_versions_MatchVersionId_StateId_Se~",
+                        columns: x => new { x.MatchVersionId, x.StateId, x.SeasonId, x.ProviderKey, x.MatchId, x.HomeTeamId, x.AwayTeamId, x.IdentityScope, x.ProviderMatchId, x.VersionGeneration },
+                        principalSchema: "football",
+                        principalTable: "match_versions",
+                        principalColumns: new[] { "Id", "StateId", "SeasonId", "ProviderKey", "MatchId", "HomeTeamId", "AwayTeamId", "IdentityScope", "ProviderMatchId", "Generation" },
+                        onDelete: ReferentialAction.Restrict);
+                });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_checkpoint_matches_CheckpointId_ProviderKey_IdentityScope_P~",
                 schema: "football",
                 table: "checkpoint_matches",
-                columns: new[] { "CheckpointId", "StateId", "SeasonId", "ProviderKey", "CheckpointGeneration" },
+                columns: new[] { "CheckpointId", "ProviderKey", "IdentityScope", "ProviderMatchId" },
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_checkpoint_matches_CheckpointId_StateId_SeasonId_ProviderKe~",
+                schema: "football",
+                table: "checkpoint_matches",
+                columns: new[] { "CheckpointId", "StateId", "SeasonId", "ProviderKey", "CheckpointGeneration" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_checkpoint_matches_MatchVersionId_StateId_SeasonId_Provider~",
+                schema: "football",
+                table: "checkpoint_matches",
+                columns: new[] { "MatchVersionId", "StateId", "SeasonId", "ProviderKey", "MatchId", "HomeTeamId", "AwayTeamId", "IdentityScope", "ProviderMatchId", "VersionGeneration" });
+
+            migrationBuilder.AddForeignKey(
+                name: "FK_season_ingestion_state_coverage_checkpoints_CurrentCheckpoi~",
+                schema: "football",
+                table: "season_ingestion_state",
+                columns: new[] { "CurrentCheckpointId", "Id", "SeasonId", "ProviderKey", "Generation" },
                 principalSchema: "football",
                 principalTable: "coverage_checkpoints",
                 principalColumns: new[] { "Id", "StateId", "SeasonId", "ProviderKey", "Generation" },
                 onDelete: ReferentialAction.Restrict);
 
             migrationBuilder.AddForeignKey(
-                name: "FK_checkpoint_matches_match_versions_MatchVersionId_StateId_Se~",
+                name: "FK_season_ingestion_state_coverage_checkpoints_ManifestBaselin~",
                 schema: "football",
-                table: "checkpoint_matches",
-                columns: new[] { "MatchVersionId", "StateId", "SeasonId", "ProviderKey", "MatchId", "HomeTeamId", "AwayTeamId", "IdentityScope", "ProviderMatchId", "VersionGeneration" },
+                table: "season_ingestion_state",
+                columns: new[] { "ManifestBaselineId", "Id", "SeasonId", "ProviderKey" },
                 principalSchema: "football",
-                principalTable: "match_versions",
-                principalColumns: new[] { "Id", "StateId", "SeasonId", "ProviderKey", "MatchId", "HomeTeamId", "AwayTeamId", "IdentityScope", "ProviderMatchId", "Generation" },
-                onDelete: ReferentialAction.Restrict);
-
-            migrationBuilder.AddForeignKey(
-                name: "FK_coverage_checkpoints_ingestion_batches_BatchId_StateId_Seas~",
-                schema: "football",
-                table: "coverage_checkpoints",
-                columns: new[] { "BatchId", "StateId", "SeasonId", "ProviderKey", "TableType", "Scope", "Stage", "GroupKey", "Generation" },
-                principalSchema: "football",
-                principalTable: "ingestion_batches",
-                principalColumns: new[] { "Id", "StateId", "SeasonId", "ProviderKey", "TableType", "Scope", "Stage", "GroupKey", "FinalGeneration" },
+                principalTable: "coverage_checkpoints",
+                principalColumns: new[] { "Id", "StateId", "SeasonId", "ProviderKey" },
                 onDelete: ReferentialAction.Restrict);
         }
 

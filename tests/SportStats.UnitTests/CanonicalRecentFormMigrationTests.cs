@@ -74,6 +74,22 @@ public sealed class CanonicalRecentFormMigrationTests
     }
 
     [Fact]
+    public void WaitLimitsPrecedeDdlAndBackfillKeepsEmptyStringsWithoutRewritingSourceScope()
+    {
+        var operations = new CanonicalRecentFormPersistence().UpOperations.ToList();
+        var limits = Assert.IsType<SqlOperation>(operations[0]);
+        Assert.Contains("SET LOCAL lock_timeout", limits.Sql, StringComparison.Ordinal);
+        Assert.Contains("SET LOCAL statement_timeout", limits.Sql, StringComparison.Ordinal);
+        var backfill = Assert.Single(operations.OfType<SqlOperation>(), operation =>
+            operation.Sql.Contains("UPDATE football.standing_snapshots", StringComparison.Ordinal));
+        foreach (var collapsing in new[] { "NULLIF", "TRIM", "''", "COALESCE" })
+            Assert.DoesNotContain(collapsing, backfill.Sql, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotMatch(new Regex("(SET|,)\\s*\"(Stage|Group)\"\\s*="), backfill.Sql);
+        var wideKey = Assert.Single(operations.OfType<AddUniqueConstraintOperation>(), key => key.Table == "standing_snapshots");
+        Assert.True(operations.IndexOf(backfill) < operations.IndexOf(wideKey));
+    }
+
+    [Fact]
     public void AllForeignKeysReferenceAvailableTablesAndKeepRestrictiveEvidenceRetention()
     {
         var available = new InitialCreate().UpOperations.OfType<CreateTableOperation>()
@@ -106,6 +122,56 @@ public sealed class CanonicalRecentFormMigrationTests
             && fk.Columns.SequenceEqual(new[] { "CurrentCheckpointId", "Id", "SeasonId", "ProviderKey", "Generation" }));
         Assert.Contains(foreignKeys, fk => fk.Table == "coverage_checkpoints" && fk.PrincipalTable == "standing_snapshots"
             && fk.Columns.SequenceEqual(new[] { "SnapshotId", "SeasonId", "ProviderKey", "TableType", "Scope", "StageKey", "GroupKey" }));
+    }
+
+    [Fact]
+    public void UpFollowsRuntimeReadinessDependencyOrderAndDefersOnlyCheckpointPointerForeignKeys()
+    {
+        var operations = new CanonicalRecentFormPersistence().UpOperations.ToList();
+        int At(MigrationOperation operation) => operations.IndexOf(operation);
+
+        var addKeys = operations.OfType<AddColumnOperation>().Where(column => column.Table == "standing_snapshots").ToArray();
+        Assert.Equal(new[] { "GroupKey", "StageKey" }, addKeys.Select(column => column.Name).Order());
+        var backfill = Assert.Single(operations.OfType<SqlOperation>(), operation =>
+            operation.Sql.Contains("UPDATE football.standing_snapshots", StringComparison.Ordinal));
+        var requireKeys = operations.OfType<AlterColumnOperation>().Where(column => column.Table == "standing_snapshots").ToArray();
+        Assert.Equal(new[] { "GroupKey", "StageKey" }, requireKeys.Select(column => column.Name).Order());
+        var encoding = Assert.Single(operations.OfType<AddCheckConstraintOperation>(), check => check.Name == "CK_standing_snapshots_scope_keys");
+        Assert.Equal("standing_snapshots", encoding.Table);
+        var wideKey = Assert.Single(operations.OfType<AddUniqueConstraintOperation>(), key => key.Table == "standing_snapshots");
+        var seasonsKey = Assert.Single(operations.OfType<AddUniqueConstraintOperation>(), key => key.Table == "seasons");
+        var matchesKey = Assert.Single(operations.OfType<AddUniqueConstraintOperation>(), key => key.Table == "matches");
+        var tables = operations.OfType<CreateTableOperation>().ToArray();
+
+        Assert.All(addKeys, add => Assert.True(At(add) < At(backfill), add.Name));
+        Assert.All(requireKeys, required => Assert.True(At(backfill) < At(required), required.Name));
+        Assert.All(requireKeys, required => Assert.True(At(required) < At(encoding), required.Name));
+        Assert.True(At(encoding) < At(wideKey), "Scope-key encoding check must precede the wide standing_snapshots key.");
+        Assert.True(At(wideKey) < At(seasonsKey));
+        Assert.True(At(wideKey) < At(matchesKey));
+        Assert.True(Math.Max(At(seasonsKey), At(matchesKey)) < At(tables[0]), "Principal keys must exist before the first new table.");
+
+        Assert.Equal(
+            new[] { "season_ingestion_state", "ingestion_batches", "match_versions", "coverage_checkpoints", "checkpoint_matches" },
+            tables.Select(table => table.Name));
+        var created = tables.Select((table, order) => (table.Name, order)).ToDictionary(entry => entry.Name, entry => entry.order);
+        Assert.DoesNotContain(tables[0].ForeignKeys, fk => fk.PrincipalTable == "coverage_checkpoints");
+        foreach (var table in tables)
+            foreach (var fk in table.ForeignKeys.Where(fk => created.ContainsKey(fk.PrincipalTable)))
+                Assert.True(created[fk.PrincipalTable] <= created[table.Name], $"{fk.Name}: {fk.PrincipalTable} must be created before {table.Name}.");
+
+        var deferred = operations.OfType<AddForeignKeyOperation>().ToArray();
+        Assert.Equal(
+            new[] { "FK_season_ingestion_state_coverage_checkpoints_CurrentCheckpoi~", "FK_season_ingestion_state_coverage_checkpoints_ManifestBaselin~" },
+            deferred.Select(fk => fk.Name).Order(StringComparer.Ordinal));
+        Assert.All(deferred, fk =>
+        {
+            Assert.Equal("season_ingestion_state", fk.Table);
+            Assert.Equal("coverage_checkpoints", fk.PrincipalTable);
+        });
+        Assert.Equal<MigrationOperation>(deferred, operations.TakeLast(2));
+        var lastStructural = operations.Where(operation => operation is CreateTableOperation or CreateIndexOperation).Max(At);
+        Assert.All(deferred, fk => Assert.True(lastStructural < At(fk), fk.Name));
     }
 
     [Fact]
