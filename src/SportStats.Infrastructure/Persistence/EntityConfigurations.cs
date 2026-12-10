@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using SportStats.Domain;
 using SportStats.Domain.Platform;
 using SportStats.Domain.Football;
 
@@ -9,7 +10,7 @@ internal sealed class SportConfiguration : IEntityTypeConfiguration<Sport>
 {
     public void Configure(EntityTypeBuilder<Sport> b)
     {
-        b.ToTable("sports", "platform"); b.HasKey(x => x.Id); b.Property(x => x.Id).ValueGeneratedNever();
+        b.ToTable("sports", "platform", t => TextBytes.Required(t, "sports", "Code", TextByteBounds.SportCode)); b.HasKey(x => x.Id); b.Property(x => x.Id).ValueGeneratedNever();
         b.Property(x => x.Code).IsRequired(); b.Property(x => x.Name).IsRequired();
         b.HasIndex(x => x.Code).IsUnique();
     }
@@ -18,7 +19,7 @@ internal sealed class CompetitionConfiguration : IEntityTypeConfiguration<Compet
 {
     public void Configure(EntityTypeBuilder<Competition> b)
     {
-        b.ToTable("competitions", "platform"); b.HasKey(x => x.Id); b.Property(x => x.Id).ValueGeneratedNever();
+        b.ToTable("competitions", "platform", t => TextBytes.Required(t, "competitions", "Code", TextByteBounds.CompetitionCode)); b.HasKey(x => x.Id); b.Property(x => x.Id).ValueGeneratedNever();
         b.Property(x => x.Code).IsRequired(); b.Property(x => x.Name).IsRequired();
         b.HasIndex(x => new { x.SportId, x.Code }).IsUnique();
         b.HasOne(x => x.Sport).WithMany().HasForeignKey(x => x.SportId).OnDelete(DeleteBehavior.Restrict);
@@ -28,7 +29,7 @@ internal sealed class SeasonConfiguration : IEntityTypeConfiguration<Season>
 {
     public void Configure(EntityTypeBuilder<Season> b)
     {
-        b.ToTable("seasons", "platform"); b.HasKey(x => x.Id); b.Property(x => x.Id).ValueGeneratedNever();
+        b.ToTable("seasons", "platform", t => TextBytes.Required(t, "seasons", "Key", TextByteBounds.SeasonKey)); b.HasKey(x => x.Id); b.Property(x => x.Id).ValueGeneratedNever();
         b.Property(x => x.Key).IsRequired(); b.Property(x => x.StartDate).HasColumnType("date"); b.Property(x => x.EndDate).HasColumnType("date");
         b.HasIndex(x => new { x.CompetitionId, x.Key }).IsUnique();
         b.HasOne(x => x.Competition).WithMany().HasForeignKey(x => x.CompetitionId).OnDelete(DeleteBehavior.Restrict);
@@ -60,6 +61,7 @@ internal sealed class FootballMatchConfiguration : IEntityTypeConfiguration<Foot
             t.HasCheckConstraint("CK_matches_distinct_teams", "\"HomeTeamId\" <> \"AwayTeamId\"");
             t.HasCheckConstraint("CK_matches_home_goals", "\"HomeGoals\" IS NULL OR \"HomeGoals\" >= 0");
             t.HasCheckConstraint("CK_matches_away_goals", "\"AwayGoals\" IS NULL OR \"AwayGoals\" >= 0");
+            TextBytes.Required(t, "matches", "Status", TextByteBounds.MatchStatus);
         });
         b.HasKey(x => x.Id); b.Property(x => x.Id).ValueGeneratedNever(); b.Ignore(x => x.Score);
         b.Property(x => x.KickoffUtc).HasColumnType("timestamp with time zone");
@@ -78,7 +80,15 @@ internal sealed class FootballStandingSnapshotConfiguration : IEntityTypeConfigu
 {
     public void Configure(EntityTypeBuilder<FootballStandingSnapshot> b)
     {
-        b.ToTable("standing_snapshots", "football"); b.HasKey(x => x.Id); b.Property(x => x.Id).ValueGeneratedNever();
+        b.ToTable("standing_snapshots", "football", t =>
+        {
+            TextBytes.Required(t, "standing_snapshots", "ProviderKey", TextByteBounds.ProviderKey);
+            TextBytes.Required(t, "standing_snapshots", "TableType", TextByteBounds.ScopeToken);
+            TextBytes.Required(t, "standing_snapshots", "Scope", TextByteBounds.ScopeToken);
+            TextBytes.Optional(t, "standing_snapshots", "Stage", TextByteBounds.ScopeToken);
+            TextBytes.Optional(t, "standing_snapshots", "Group", TextByteBounds.Group);
+        });
+        b.HasKey(x => x.Id); b.Property(x => x.Id).ValueGeneratedNever();
         b.HasAlternateKey(x => new { x.Id, x.SeasonId });
         b.Property(x => x.ProviderKey).IsRequired(); b.Property(x => x.TableType).IsRequired(); b.Property(x => x.Scope).IsRequired();
         b.Property(x => x.Stage).IsRequired(false); b.Property(x => x.Group).IsRequired(false);
@@ -140,10 +150,29 @@ internal static class IdentityConfiguration
 {
     public static void Configure<T>(EntityTypeBuilder<T> b, string table, string schema) where T : class
     {
-        b.ToTable(table, schema); b.HasKey("Id"); b.Property<Guid>("Id").ValueGeneratedNever();
+        b.ToTable(table, schema, t =>
+        {
+            TextBytes.Required(t, table, "ProviderKey", TextByteBounds.ProviderKey);
+            TextBytes.Required(t, table, "IdentityScope", TextByteBounds.IdentityScope);
+            TextBytes.Required(t, table, "ExternalId", TextByteBounds.ExternalId);
+        });
+        b.HasKey("Id"); b.Property<Guid>("Id").ValueGeneratedNever();
         b.Property<string>("ProviderKey").IsRequired(); b.Property<string>("IdentityScope").IsRequired(); b.Property<string>("ExternalId").IsRequired();
         b.HasIndex("ProviderKey", "IdentityScope", "ExternalId");
         b.HasIndex(["ProviderKey", "IdentityScope", "ExternalId"], $"UX_{table}_identity")
             .HasDatabaseName($"UX_{table}_identity").IsUnique();
     }
+}
+/// <summary>
+/// Byte-length check constraints (<c>CK_&lt;table&gt;_&lt;column&gt;_bytes</c>) for text used in keys and indexes,
+/// built from <see cref="TextByteBounds"/>. Migrations keep the literal bounds they were generated with, so changing
+/// a constant needs a new migration.
+/// </summary>
+internal static class TextBytes
+{
+    public static void Required<T>(TableBuilder<T> t, string table, string column, int maxBytes) where T : class
+        => t.HasCheckConstraint($"CK_{table}_{column}_bytes", $"octet_length(\"{column}\") BETWEEN 1 AND {maxBytes}");
+
+    public static void Optional<T>(TableBuilder<T> t, string table, string column, int maxBytes) where T : class
+        => t.HasCheckConstraint($"CK_{table}_{column}_bytes", $"\"{column}\" IS NULL OR octet_length(\"{column}\") <= {maxBytes}");
 }

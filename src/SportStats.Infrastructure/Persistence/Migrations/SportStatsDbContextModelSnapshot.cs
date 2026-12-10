@@ -74,6 +74,12 @@ namespace SportStats.Infrastructure.Persistence.Migrations
 
                     b.ToTable("checkpoint_matches", "football", t =>
                         {
+                            t.HasCheckConstraint("CK_checkpoint_matches_IdentityScope_bytes", "octet_length(\"IdentityScope\") BETWEEN 1 AND 128");
+
+                            t.HasCheckConstraint("CK_checkpoint_matches_ProviderKey_bytes", "octet_length(\"ProviderKey\") BETWEEN 1 AND 64");
+
+                            t.HasCheckConstraint("CK_checkpoint_matches_ProviderMatchId_bytes", "octet_length(\"ProviderMatchId\") BETWEEN 1 AND 64");
+
                             t.HasCheckConstraint("CK_checkpoint_matches_distinct_teams", "\"HomeTeamId\" <> \"AwayTeamId\"");
 
                             t.HasCheckConstraint("CK_checkpoint_matches_generations", "\"VersionGeneration\" >= 0 AND \"VersionGeneration\" <= \"CheckpointGeneration\"");
@@ -187,6 +193,20 @@ namespace SportStats.Infrastructure.Persistence.Migrations
 
                     b.ToTable("coverage_checkpoints", "football", t =>
                         {
+                            t.HasCheckConstraint("CK_coverage_checkpoints_GroupKey_bytes", "octet_length(\"GroupKey\") BETWEEN 1 AND 129");
+
+                            t.HasCheckConstraint("CK_coverage_checkpoints_Group_bytes", "\"Group\" IS NULL OR octet_length(\"Group\") <= 128");
+
+                            t.HasCheckConstraint("CK_coverage_checkpoints_ProviderKey_bytes", "octet_length(\"ProviderKey\") BETWEEN 1 AND 64");
+
+                            t.HasCheckConstraint("CK_coverage_checkpoints_Scope_bytes", "octet_length(\"Scope\") BETWEEN 1 AND 32");
+
+                            t.HasCheckConstraint("CK_coverage_checkpoints_StageKey_bytes", "octet_length(\"StageKey\") BETWEEN 1 AND 33");
+
+                            t.HasCheckConstraint("CK_coverage_checkpoints_Stage_bytes", "octet_length(\"Stage\") BETWEEN 1 AND 32");
+
+                            t.HasCheckConstraint("CK_coverage_checkpoints_TableType_bytes", "octet_length(\"TableType\") BETWEEN 1 AND 32");
+
                             t.HasCheckConstraint("CK_coverage_checkpoints_generations", "\"Generation\" >= 0 AND \"MappingGeneration\" >= 0 AND \"ExpectedMatchCount\" >= 0");
 
                             t.HasCheckConstraint("CK_coverage_checkpoints_lifecycle", "\"ExpiresAtUtc\" >= \"VerifiedAtUtc\" AND ((\"InvalidatedAtUtc\" IS NULL AND \"InvalidationReason\" IS NULL) OR (\"InvalidatedAtUtc\" IS NOT NULL AND \"InvalidationReason\" IS NOT NULL AND length(\"InvalidationReason\") > 0)) AND (\"SuccessorId\" IS NULL OR (\"SuccessorId\" <> \"Id\" AND \"InvalidatedAtUtc\" IS NOT NULL))");
@@ -313,6 +333,18 @@ namespace SportStats.Infrastructure.Persistence.Migrations
 
                     b.ToTable("ingestion_batches", "football", t =>
                         {
+                            t.HasCheckConstraint("CK_ingestion_batches_GroupKey_bytes", "octet_length(\"GroupKey\") BETWEEN 1 AND 129");
+
+                            t.HasCheckConstraint("CK_ingestion_batches_IdempotencyKey_bytes", "octet_length(\"IdempotencyKey\") BETWEEN 1 AND 384");
+
+                            t.HasCheckConstraint("CK_ingestion_batches_ProviderKey_bytes", "octet_length(\"ProviderKey\") BETWEEN 1 AND 64");
+
+                            t.HasCheckConstraint("CK_ingestion_batches_Scope_bytes", "octet_length(\"Scope\") BETWEEN 1 AND 32");
+
+                            t.HasCheckConstraint("CK_ingestion_batches_Stage_bytes", "octet_length(\"Stage\") BETWEEN 1 AND 32");
+
+                            t.HasCheckConstraint("CK_ingestion_batches_TableType_bytes", "octet_length(\"TableType\") BETWEEN 1 AND 32");
+
                             t.HasCheckConstraint("CK_ingestion_batches_capture", "\"MatchCaptureCompletedAtUtc\" >= \"MatchCaptureStartedAtUtc\" AND \"StandingsCaptureCompletedAtUtc\" >= \"StandingsCaptureStartedAtUtc\" AND octet_length(\"MatchObservation\") BETWEEN 1 AND 4194304 AND octet_length(\"StandingsObservation\") BETWEEN 1 AND 4194304");
 
                             t.HasCheckConstraint("CK_ingestion_batches_generations", "\"BaselineGeneration\" >= 0 AND \"FinalGeneration\" >= \"BaselineGeneration\"");
@@ -369,6 +401,8 @@ namespace SportStats.Infrastructure.Persistence.Migrations
 
                     b.ToTable("matches", "football", t =>
                         {
+                            t.HasCheckConstraint("CK_matches_Status_bytes", "octet_length(\"Status\") BETWEEN 1 AND 32");
+
                             t.HasCheckConstraint("CK_matches_away_goals", "\"AwayGoals\" IS NULL OR \"AwayGoals\" >= 0");
 
                             t.HasCheckConstraint("CK_matches_distinct_teams", "\"HomeTeamId\" <> \"AwayTeamId\"");
@@ -503,7 +537,13 @@ namespace SportStats.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("CK_match_versions_HomeGoalsPresence", "\"HomeGoalsPresence\" IN (0,1,2,3) AND ((\"HomeGoalsPresence\" = 2 AND \"HomeGoals\" IS NOT NULL) OR (\"HomeGoalsPresence\" <> 2 AND \"HomeGoals\" IS NULL))");
 
+                            t.HasCheckConstraint("CK_match_versions_IdentityScope_bytes", "octet_length(\"IdentityScope\") BETWEEN 1 AND 128");
+
                             t.HasCheckConstraint("CK_match_versions_KickoffPresence", "\"KickoffPresence\" IN (0,1,2,3) AND ((\"KickoffPresence\" = 2 AND \"KickoffUtc\" IS NOT NULL) OR (\"KickoffPresence\" <> 2 AND \"KickoffUtc\" IS NULL))");
+
+                            t.HasCheckConstraint("CK_match_versions_ProviderKey_bytes", "octet_length(\"ProviderKey\") BETWEEN 1 AND 64");
+
+                            t.HasCheckConstraint("CK_match_versions_ProviderMatchId_bytes", "octet_length(\"ProviderMatchId\") BETWEEN 1 AND 64");
 
                             t.HasCheckConstraint("CK_match_versions_StagePresence", "\"StagePresence\" IN (0,1,2,3) AND ((\"StagePresence\" = 2 AND \"Stage\" IS NOT NULL) OR (\"StagePresence\" <> 2 AND \"Stage\" IS NULL))");
 
@@ -577,6 +617,16 @@ namespace SportStats.Infrastructure.Persistence.Migrations
 
                     b.ToTable("season_ingestion_state", "football", t =>
                         {
+                            t.HasCheckConstraint("CK_season_ingestion_state_GroupKey_bytes", "octet_length(\"GroupKey\") BETWEEN 1 AND 129");
+
+                            t.HasCheckConstraint("CK_season_ingestion_state_ProviderKey_bytes", "octet_length(\"ProviderKey\") BETWEEN 1 AND 64");
+
+                            t.HasCheckConstraint("CK_season_ingestion_state_Scope_bytes", "octet_length(\"Scope\") BETWEEN 1 AND 32");
+
+                            t.HasCheckConstraint("CK_season_ingestion_state_Stage_bytes", "octet_length(\"Stage\") BETWEEN 1 AND 32");
+
+                            t.HasCheckConstraint("CK_season_ingestion_state_TableType_bytes", "octet_length(\"TableType\") BETWEEN 1 AND 32");
+
                             t.HasCheckConstraint("CK_season_ingestion_state_generation", "\"Generation\" >= 0");
 
                             t.HasCheckConstraint("CK_season_ingestion_state_scope", "\"Scope\" IN ('REGULAR_SEASON') AND \"TableType\" IN ('TOTAL','HOME','AWAY') AND \"Stage\" IN ('REGULAR_SEASON','GROUP_STAGE','LAST_16','QUARTER_FINALS','SEMI_FINALS','FINAL','THIRD_PLACE','QUALIFICATION','PRELIMINARY_ROUND','PLAYOFFS') AND (\"GroupKey\" = 'N' OR left(\"GroupKey\",1) = 'V')");
@@ -701,6 +751,20 @@ namespace SportStats.Infrastructure.Persistence.Migrations
 
                     b.ToTable("standing_snapshots", "football", t =>
                         {
+                            t.HasCheckConstraint("CK_standing_snapshots_GroupKey_bytes", "octet_length(\"GroupKey\") BETWEEN 1 AND 129");
+
+                            t.HasCheckConstraint("CK_standing_snapshots_Group_bytes", "\"Group\" IS NULL OR octet_length(\"Group\") <= 128");
+
+                            t.HasCheckConstraint("CK_standing_snapshots_ProviderKey_bytes", "octet_length(\"ProviderKey\") BETWEEN 1 AND 64");
+
+                            t.HasCheckConstraint("CK_standing_snapshots_Scope_bytes", "octet_length(\"Scope\") BETWEEN 1 AND 32");
+
+                            t.HasCheckConstraint("CK_standing_snapshots_StageKey_bytes", "octet_length(\"StageKey\") BETWEEN 1 AND 33");
+
+                            t.HasCheckConstraint("CK_standing_snapshots_Stage_bytes", "\"Stage\" IS NULL OR octet_length(\"Stage\") <= 32");
+
+                            t.HasCheckConstraint("CK_standing_snapshots_TableType_bytes", "octet_length(\"TableType\") BETWEEN 1 AND 32");
+
                             t.HasCheckConstraint("CK_standing_snapshots_scope_keys", "\"StageKey\" = CASE WHEN \"Stage\" IS NULL THEN 'N' ELSE 'V' || \"Stage\" END AND \"GroupKey\" = CASE WHEN \"Group\" IS NULL THEN 'N' ELSE 'V' || \"Group\" END");
                         });
                 });
@@ -746,7 +810,10 @@ namespace SportStats.Infrastructure.Persistence.Migrations
                     b.HasIndex("SportId", "Code")
                         .IsUnique();
 
-                    b.ToTable("competitions", "platform");
+                    b.ToTable("competitions", "platform", t =>
+                        {
+                            t.HasCheckConstraint("CK_competitions_Code_bytes", "octet_length(\"Code\") BETWEEN 1 AND 64");
+                        });
                 });
 
             modelBuilder.Entity("SportStats.Domain.Platform.Season", b =>
@@ -772,7 +839,10 @@ namespace SportStats.Infrastructure.Persistence.Migrations
                     b.HasIndex("CompetitionId", "Key")
                         .IsUnique();
 
-                    b.ToTable("seasons", "platform");
+                    b.ToTable("seasons", "platform", t =>
+                        {
+                            t.HasCheckConstraint("CK_seasons_Key_bytes", "octet_length(\"Key\") BETWEEN 1 AND 32");
+                        });
                 });
 
             modelBuilder.Entity("SportStats.Domain.Platform.Sport", b =>
@@ -793,7 +863,10 @@ namespace SportStats.Infrastructure.Persistence.Migrations
                     b.HasIndex("Code")
                         .IsUnique();
 
-                    b.ToTable("sports", "platform");
+                    b.ToTable("sports", "platform", t =>
+                        {
+                            t.HasCheckConstraint("CK_sports_Code_bytes", "octet_length(\"Code\") BETWEEN 1 AND 32");
+                        });
                 });
 
             modelBuilder.Entity("SportStats.Infrastructure.Persistence.CompetitionExternalIdentity", b =>
@@ -826,7 +899,14 @@ namespace SportStats.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("UX_competition_external_ids_identity");
 
-                    b.ToTable("competition_external_ids", "platform");
+                    b.ToTable("competition_external_ids", "platform", t =>
+                        {
+                            t.HasCheckConstraint("CK_competition_external_ids_ExternalId_bytes", "octet_length(\"ExternalId\") BETWEEN 1 AND 64");
+
+                            t.HasCheckConstraint("CK_competition_external_ids_IdentityScope_bytes", "octet_length(\"IdentityScope\") BETWEEN 1 AND 128");
+
+                            t.HasCheckConstraint("CK_competition_external_ids_ProviderKey_bytes", "octet_length(\"ProviderKey\") BETWEEN 1 AND 64");
+                        });
                 });
 
             modelBuilder.Entity("SportStats.Infrastructure.Persistence.FootballMatchExternalIdentity", b =>
@@ -859,7 +939,14 @@ namespace SportStats.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("UX_match_external_ids_identity");
 
-                    b.ToTable("match_external_ids", "football");
+                    b.ToTable("match_external_ids", "football", t =>
+                        {
+                            t.HasCheckConstraint("CK_match_external_ids_ExternalId_bytes", "octet_length(\"ExternalId\") BETWEEN 1 AND 64");
+
+                            t.HasCheckConstraint("CK_match_external_ids_IdentityScope_bytes", "octet_length(\"IdentityScope\") BETWEEN 1 AND 128");
+
+                            t.HasCheckConstraint("CK_match_external_ids_ProviderKey_bytes", "octet_length(\"ProviderKey\") BETWEEN 1 AND 64");
+                        });
                 });
 
             modelBuilder.Entity("SportStats.Infrastructure.Persistence.FootballTeamExternalIdentity", b =>
@@ -892,7 +979,14 @@ namespace SportStats.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("UX_team_external_ids_identity");
 
-                    b.ToTable("team_external_ids", "football");
+                    b.ToTable("team_external_ids", "football", t =>
+                        {
+                            t.HasCheckConstraint("CK_team_external_ids_ExternalId_bytes", "octet_length(\"ExternalId\") BETWEEN 1 AND 64");
+
+                            t.HasCheckConstraint("CK_team_external_ids_IdentityScope_bytes", "octet_length(\"IdentityScope\") BETWEEN 1 AND 128");
+
+                            t.HasCheckConstraint("CK_team_external_ids_ProviderKey_bytes", "octet_length(\"ProviderKey\") BETWEEN 1 AND 64");
+                        });
                 });
 
             modelBuilder.Entity("SportStats.Infrastructure.Persistence.SeasonExternalIdentity", b =>
@@ -925,7 +1019,14 @@ namespace SportStats.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("UX_season_external_ids_identity");
 
-                    b.ToTable("season_external_ids", "platform");
+                    b.ToTable("season_external_ids", "platform", t =>
+                        {
+                            t.HasCheckConstraint("CK_season_external_ids_ExternalId_bytes", "octet_length(\"ExternalId\") BETWEEN 1 AND 64");
+
+                            t.HasCheckConstraint("CK_season_external_ids_IdentityScope_bytes", "octet_length(\"IdentityScope\") BETWEEN 1 AND 128");
+
+                            t.HasCheckConstraint("CK_season_external_ids_ProviderKey_bytes", "octet_length(\"ProviderKey\") BETWEEN 1 AND 64");
+                        });
                 });
 
             modelBuilder.Entity("SportStats.Domain.Football.FootballCheckpointMatch", b =>
