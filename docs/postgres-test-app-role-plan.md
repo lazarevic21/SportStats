@@ -304,3 +304,122 @@ health healthy), database `sportstats_test`, server_version_num 170011.
   names of failing tests.
 - Rollback, if ever needed: `docs/sql/postgres-test-app-role-rollback.sql`
   (`5f5bd3f3…74c5`). It needs separate approval.
+
+## R4/R5 record, 2026-12-11 (operator runs)
+
+**R4:** the operator set the password in their own terminal with
+`\password sportstats_app`, with no echo. Neither the password nor the
+connection string entered the Tech Lead's shell or this record.
+
+**R5 run 1:** 84 run, 84 failed. Every test failed at
+`PostgreSqlTestDatabaseFixture.OpenAsync` (line 90).
+- The container log showed 168 lines of `password authentication failed for user
+  "sportstats_app"`, two per test, and no "no password assigned", "not permitted to
+  log in" or "too many connections" entries.
+- Cause: the password in the connection string did not match the one set in R4.
+  This was an operator input issue (placeholder or PowerShell quoting). The role
+  was not at fault.
+- The port mapping was confirmed: `5432/tcp -> 127.0.0.1:55432`.
+
+**R5 run 2:** 84 run, **4 passed, 80 failed**, 0 skipped. Every test passed the
+fixture's connection and server identity guard. **No `42501` permission error
+occurred.**
+
+| Count | Failure | Cause |
+| --- | --- | --- |
+| 51 | `requires an existing football Sport` or `Existing football sport required` (Competition, Season, Team, Match, and their contention scenarios) | The target holds no `platform.sports` row with `Code = 'football'`. The tests refuse, by design, to insert one. |
+| 27 | `Sequence contains no elements` at the `Sports ... Code == "football"` lookup (MatchMetadataEvaluation, InitialImport, InitialImportOwner) | Same cause. |
+| 2 | `23505` on `competition_external_ids_..._idx1` (`EfMigrationSafeguardRefusesLegacyDuplicatesWithoutRepair`, `StagedSafeguardRefusesLegacyDuplicatesWithoutRepair`) | Exactly the R2 F3 prediction: `LIKE ... INCLUDING ALL` copies the unique index that is already applied. This is test design versus target state, not a privilege problem. |
+
+**The 4 that passed:** the 3 other `ExternalIdentityAuditPostgreSqlTests` and
+`PostgreSqlLockContentionTests`. These runs exercised, under `sportstats_app`:
+the fixture guard, temp tables built with `LIKE ... INCLUDING ALL`, `LOCK TABLE`
+and `CREATE UNIQUE INDEX` on `pg_temp` copies, advisory transaction locks with a
+second session, `pg_locks`/`pg_blocking_pids`, and the never-commit rollback.
+
+**Not yet exercised:** EF writes to the 12 legacy tables. Every one of those tests
+stopped at the missing-sport precondition before writing. The grants for EF
+writes therefore stay unverified at runtime.
+
+**Next:** the target needs one reference row in `platform.sports` with code
+`football`. This is a permanent data change on the target, so it needs its own
+reviewed script and user approval.
+
+## S1: football sport reference row (plan and offline review, 2026-12-11)
+
+**Need:** 78 of the 80 R5 failures stop at the lookup of `platform.sports` with
+`Code = 'football'`. The tests refuse to insert that row themselves (for example
+`CompetitionPostgreSqlScenarios.cs:63-64`). No migration seeds it: there is no
+`HasData` and no `InsertData`.
+
+**Scripts:** ASCII, LF, no BOM, no tabs. Neither has been run.
+
+| File | SHA-256 |
+| --- | --- |
+| `docs/sql/postgres-test-football-sport-seed.sql` | `90ff854a243272e902ff82075b33863e8973f4357dcbfca91a13f0d74bd02d18` |
+| `docs/sql/postgres-test-football-sport-rollback.sql` | `be4247b183925e977f8fdd9733ca3d2dbd37156a39fe605dcc1ac60dcf17a463` |
+
+**What the seed does:** it runs as `sportstats_test` in one transaction that
+commits.
+- Precondition: the database, the operator identity and superuser status, PG17,
+  history of 5 rows with head `20261210212551_IndexedTextByteBounds`,
+  `platform.sports` empty, and `platform.competitions` empty.
+- It inserts exactly one row:
+  `('015ba232-2a08-448f-a70d-02f3277d1b4e', 'football', 'Football')`.
+- Postcondition: the table holds exactly that row.
+- It changes nothing else.
+
+**What the rollback does:** it runs only if the table holds exactly the seeded row
+and `platform.competitions` is empty. It deletes that row by Id and checks that
+the table is empty again.
+
+### Review, offline (Tech Lead)
+
+- **Schema fit.**
+  - The columns `"Id"` uuid, `"Code"` text and `"Name"` text are all
+    NOT NULL (InitialCreate).
+  - `'football'` is 8 bytes, inside `CK_sports_Code_bytes` (1..32).
+  - `IX_sports_Code` is unique, and the empty-table precondition rules out a
+    conflict.
+  - `"Id"` has `ValueGeneratedNever`, so a fixed client-side UUID matches how
+    EF writes this table.
+- **What the tests need.**
+  - Every live lookup uses only `Code == "football"` with `Single` or
+    `SingleOrDefault`, so exactly one row is required, and the seed guarantees
+    it.
+  - The name is never asserted by the live tests. `Football` matches the API
+    contract example in `CompetitionApiTests.cs:46`.
+  - The Competition scenario also requires an unoccupied football/PL scope
+    (`CompetitionPostgreSqlScenarios.cs:65-66`). The precondition that
+    `platform.competitions` is empty guarantees it.
+- **References.** The only foreign key to `platform.sports` is
+  `FK_competitions_sports_SportId` (ON DELETE RESTRICT). The rollback requires
+  `platform.competitions` to be empty, so its DELETE cannot be blocked and
+  cannot cascade. Live tests never commit, so test runs leave no competitions
+  behind.
+- **Privileges.** The seed runs as the owner and superuser, so it needs no grant.
+  `sportstats_app` keeps no DELETE right, so only the operator can remove the row.
+- **Contracts.** No R3 or F3 contract check asserts table contents, so the seed
+  does not affect them. The 4D "all app tables empty" observation becomes
+  "`platform.sports`: 1 row".
+- **Findings:** none blocking. **Verdict: approved for execution as reviewed.**
+  Running the seed still needs the user's separate approval, with the seed's hash
+  pinned.
+
+**Not verified:** neither script has been parsed or executed by PostgreSQL yet.
+
+### S1 execution record, 2026-12-11 (approved)
+
+- **Before the run:** the container was running and healthy. The seed's SHA-256
+  `90ff854a…2d18` was checked in the run command itself.
+- **The run:** one psql session in the container as `sportstats_test`, with
+  `psql -X -v ON_ERROR_STOP=1` and the script on stdin. Output: `BEGIN`,
+  3 × `SET`, `DO` (precondition), `INSERT 0 1`, `DO` (postcondition), `COMMIT`.
+  Exit code 0. This was the script's first parse by PostgreSQL.
+- **Read-only check:** `platform.sports` holds exactly
+  `015ba232-2a08-448f-a70d-02f3277d1b4e | football | Football`, and
+  `platform.competitions` has 0 rows.
+- **Role contract rerun:** read-only, hash `0880c612…3895` checked. Checks 1–12
+  and OVERALL are all `t`, so the role, its grants, ownership and history are
+  unchanged.
+- **Next:** the operator reruns R5.
