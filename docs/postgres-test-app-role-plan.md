@@ -459,3 +459,37 @@ is indicated.
 **Operator note:** the password was pasted into the session transcript. It was not
 copied into any record. The operator should rotate it with
 `\password sportstats_app`.
+
+## R6 record, 2026-12-11: live suite green, role contradiction resolved
+
+**Result:** the operator's live run after `b4d2778` (live-test identity-uniqueness
+alignment): `Category=PostgreSQLLive`, **84 run, 84 passed, 0 failed, 0 skipped**
+(13.1 s). The run used login role `sportstats_app` on `sportstats_test`, through the
+unchanged fixture guards (opt-in, database and role names, non-pooled, server identity
+checks, never commit).
+
+**What this confirms**
+- The least-privilege grants (decision D2(a)) cover the whole live suite: no `42501`
+  in runs 2, 3 or 4. No grant was widened at any point.
+- R2 F3 (the 2 `*RefusesLegacyDuplicatesWithoutRepair` tests) is closed by T2 in
+  `docs/live-test-identity-uniqueness-plan.md`.
+- The 8 stale duplicate and ambiguous mapping tests are closed by T1 of the same plan.
+
+**4B/4D role contradiction: resolved.**
+- The fixtures require login role `sportstats_app`, but the 4B audit and the 4D
+  review found only the superuser owner `sportstats_test` on the disposable target,
+  so every live test failed closed.
+- After R3 (provision plus contract PASS), R4 (password set by the operator), S1
+  (football sport seed) and this run, the target has the role the fixtures require,
+  and the full live suite runs under it.
+- The 4B and 4D documents are kept unchanged as historical records; this entry
+  supersedes their "fixtures cannot run" finding.
+
+**Target state, unchanged since S1:**
+- role `sportstats_app` (contract per R3)
+- one `platform.sports` row (`football`)
+- migration head `20261210212551_IndexedTextByteBounds`
+
+Every live test rolls back, so no test data persists.
+
+**Phase status:** R1-R6 are complete.

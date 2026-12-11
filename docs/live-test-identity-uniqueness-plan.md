@@ -1,7 +1,7 @@
 # Plan: align 10 live PostgreSQL tests with external identity uniqueness
 
 Date: 2026-12-11. Worktree `.local/complete-standings`, branch `phase/complete-standings`.
-Status: **approved 2026-12-11 with D-T2 (a); implemented, offline-verified; live run pending.** Evidence:
+Status: **approved 2026-12-11 with D-T2 (a); implemented; offline and live verified (84/84).** Evidence:
 `docs/postgres-test-app-role-plan.md`, "R5 run 3 record".
 
 ## Problem
@@ -194,4 +194,4 @@ project changes.
   - `dotnet build SportStats.slnx -c Release`: 0 warnings, 0 errors.
   - `dotnet test`: IntegrationTests 331 passed, 84 skipped (live), 0 failed; UnitTests
     1819 passed, 0 failed.
-- **Pending:** the operator's live run (`Category=PostgreSQLLive`). Expected: 84/84.
+- **Live verification (operator, 2026-12-11):** `Category=PostgreSQLLive` 84/84 passed, 0 failed. Recorded as R6 in `docs/postgres-test-app-role-plan.md`.
