@@ -1,0 +1,359 @@
+# Recent Form Priority 4: runtime verification plan
+
+Date: 2026-12-11. Worktree `.local/complete-standings`, branch `phase/complete-standings`.
+Status: **approved 2026-12-11 with all recommended options; P4-1 scripts written and reviewed offline.** No grant, code or database change has been made yet, and none is
+authorized by this document.
+
+Inputs:
+- `docs/recent-form-delivery-plan.md` (Priority 4 row)
+- `docs/recent-form-priority-4a-runtime-readiness.md` ("Disposable verification
+  route", orders 1-9, and "Exact approval gates")
+- `docs/recent-form-priority-2-writer.md`, `docs/recent-form-priority-3-reader.md`
+- `docs/postgres-test-app-role-plan.md` (R1-R6, decision D2(a))
+
+## 1. Goal
+
+Show on real PostgreSQL what offline tests cannot show for the Recent Form canonical
+model, the disabled combined writer and the disabled reader:
+- the constraints are enforced
+- rollback, locking and fencing work
+- invalidation is visible
+- the reader SQL gives the same answers as the calculator
+
+Everything runs on the existing disposable target, with synthetic data only, in
+transactions that never commit.
+
+**Not in scope:**
+- enabling the writer or reader, and public Recent Form
+- live provider capture (Priority 5)
+- production roles and grants
+- caching
+- any migration
+
+## 2. What is already settled
+
+| 4A order | Status | Evidence |
+| --- | --- | --- |
+| 1. Identity/access audit | Done for the test target | 4B audit, R1 audit; fixture server-identity checks run on every live test |
+| 2. Schema application | Done; head `20261210212551_IndexedTextByteBounds` certified | 4D record §9-§10; F3 contract, 75 checks PASS |
+| Test access route | Done: `sportstats_app`, non-pooled, never commits; 84/84 live tests | R3-R6 |
+
+Priority 4 therefore starts at 4A order 3. The target is the disposable container
+`sportstats-pg-test`, `sportstats_test` database. Decision D1 of the role plan still
+applies; no new target is proposed.
+
+## 3. Facts from the code that shape the design
+
+1. **Entry points.**
+   - The writer and reader public methods throw by design:
+     `EfCombinedIngestionWriter.ApplyAsync` and `EfRecentFormReader.ReadAsync`
+     (`ReadSafetyVerified => false`).
+   - 4A names the only allowed test route:
+     - writer: `CombinedIngestionOperation.ExecuteAsync` with
+       `EfCombinedIngestionSession`
+     - reader: `EfRecentFormReader.ReadCoreAsync`
+   - These are `internal`, and `SportStats.IntegrationTests` already has
+     `InternalsVisibleTo`. No production code needs to change.
+2. **Commit clash.**
+   - `EfCombinedIngestionSession` begins its own ReadCommitted transaction and calls
+     `CommitAsync` at the end.
+   - The fixture's `NeverCommitInterceptor` refuses every commit before `COMMIT` is
+     sent. `CombinedIngestionOperation` (lines 90-125) treats any failure after a
+     commit attempt as `CommitUnknown`.
+   - So with the plain fixture, every successful run would end as `CommitUnknown`
+     followed by a rollback. Nothing could be checked at the moment just before
+     publication.
+3. **Session interface.** `ICombinedIngestionSession` is an internal interface. A
+   test-only decorator can wrap the real `EfCombinedIngestionSession`, pass every
+   call through, and replace only the commit step (see D-P4-1).
+4. **SQL the writer issues**, all needing privileges `sportstats_app` lacks under
+   D2(a):
+   - `SELECT ... FOR UPDATE` on `football.season_ingestion_state`
+     (`EfCombinedIngestionSession.cs:47`)
+   - inserts into `ingestion_batches`, `match_versions`, `coverage_checkpoints`,
+     `checkpoint_matches`; plus `standing_snapshots` and `standing_rows`, which are
+     already granted
+   - set-based `UPDATE` of `coverage_checkpoints` (`InvalidatedAtUtc`,
+     `InvalidationReason`, `SuccessorId`; line 193)
+   - `UPDATE` of the generation and pointer columns of `season_ingestion_state`
+     (`state.Advance`)
+   - the existing advisory lock (allowed for every role)
+5. **The reader** is one parameterised statement that reads platform and football
+   tables. It needs `SELECT` only.
+6. **A second session** is already a pattern: `InitialImportPostgreSqlScenarios.cs:94`
+   opens a second fixture to test blocking. `sportstats_app` has CONNECTION LIMIT 4.
+
+## 4. Decisions for the user
+
+**D-P4-1. Never-commit versus publication. Recommended: (a).**
+- **(a) Keep never-commit.** A test-only session decorator runs the
+  "before publication" checks in its `CommitAsync`:
+  - The same transaction sees the complete new state (checkpoint, generation and
+    pointer together).
+  - A second session sees none of it.
+
+  The decorator then returns without committing, so the operation reports
+  `Published`, and the fixture rolls everything back. The fixture guard and the
+  `NeverCommitInterceptor` stay as they are. The decorator never commits; the
+  interceptor would refuse if it tried.
+  - **Cost:** three things cannot be tested: visibility after a real commit,
+    stale-baseline rejection after another session's committed publish, and a lost
+    response after a real `COMMIT`. They are recorded as **unverified** (4A
+    order 6 already allows that).
+- **(b) A separate commit-allowed harness** as well: a new fixture and a dedicated
+  database or schema, with operator cleanup. It covers everything, but it adds a
+  new database or role setup (a DB configuration change) and a weaker guard. Under
+  CLAUDE.md that needs its own review. I suggest deciding it later, after (a)'s
+  results, as a possible P4-B.
+
+**D-P4-2. Privileges on the 5 canonical tables. Recommended: (a).**
+- **(a) Extend `sportstats_app` narrowly** (reverses D2(a) for this purpose only):
+  - `SELECT` and `INSERT` on the 5 tables. `INSERT` on `season_ingestion_state` is
+    needed so the fixture can seed the generation-zero scope state.
+  - Column-level `UPDATE` only on the columns listed in fact 4. The real column
+    list is pinned in the grant script from the EF model.
+  - No `DELETE`, `TRUNCATE`, DDL, or `UPDATE` of immutable evidence (`match_versions`,
+    `ingestion_batches`, `checkpoint_matches`).
+  - This is delivered as reviewed provision, contract and rollback scripts, as in
+    R2/R3.
+- **(b) Separate writer and reader roles**, as 4A recommends for production. The
+  fixture accepts only `sportstats_app`, so this needs a fixture-guard change and
+  more roles. That belongs to production role design, not to this test target.
+
+Either way, a P4 test checks the absence of privileges: an `UPDATE` of an immutable
+evidence column or a `DELETE` must fail with `42501`.
+
+**D-P4-3. Authorize the internal test route.** The 4A route is
+`CombinedIngestionOperation.ExecuteAsync` + `EfCombinedIngestionSession` and
+`EfRecentFormReader.ReadCoreAsync`.
+- Test-only and synthetic data only.
+- The public `ApplyAsync`/`ReadAsync` gates and the DI registrations are not touched.
+  A test asserts that both public methods still throw.
+- No production code changes. If a test needs one, work stops and a new plan is
+  made.
+
+**D-P4-4. Scope of performance work. Recommended: defer.** 4A order 8 requires
+budgets agreed *before* measurement, and 3,800-38,000 version datasets. With
+`MaxBatchSize(1)` and rollback-only transactions this is a separate, slower job. I
+propose P4 checks ordering parity and the plan shape (one statement, index use) on
+the 380-fixture dataset. The measured matrix becomes P4-C, with budgets you
+approve first.
+
+## 5. Phases
+
+Each phase stops for your approval. One writer, the Tech Lead; no subagents
+unless you ask.
+
+| Phase | What | Who runs it | Writes to DB |
+| --- | --- | --- | --- |
+| P4-0 | Approve this plan and D-P4-1..4 | You | No |
+| P4-1 | Grant scripts for D-P4-2: provision, contract, rollback; offline review recorded | Tech Lead | No |
+| P4-2 | Apply the provision after a hash check, then run the contract read-only | Tech Lead, after your approval | Grants only |
+| P4-3 | Write the test harness and scenarios; offline build and tests | Tech Lead | No |
+| P4-4 | Live run (`Category=PostgreSQLLive`), operator terminal | You | Rolled back |
+| P4-5 | Fix test-side defects; a production defect gets its own plan | Tech Lead | No |
+| P4-6 | Record results and the unverified list; update delivery-plan status | Tech Lead | No |
+
+## 6. Test harness (P4-3)
+
+All of this lives in `tests/SportStats.IntegrationTests`:
+- **`RecentFormPostgreSqlScenarios.cs`** (fixture partial).
+  - It seeds one synthetic scope: sport `football` (already present), a
+    competition, a season, 20 teams with memberships and mappings, 380 directed
+    fixtures with mappings, and a generation-zero `season_ingestion_state`.
+  - Seeding uses the fixture-owned ReadCommitted transaction. The scenario
+    interceptor's approved-insert list is extended for the canonical tables, and
+    nothing else about it changes.
+- **`CommitProbeSession`**: the D-P4-1 decorator. It passes every call to the real
+  session. Its `CommitAsync` runs the injected pre-publication checks and returns
+  without committing.
+- **Fault points** for 4A order 4. The decorator pauses, fails or cancels after the
+  staging, the first save, the invalidation update and the pointer save.
+- **Second session**: a second fixture, as in the InitialImport pattern. It is used
+  for invisibility checks and lock-blocking checks through `pg_blocking_pids`.
+- **Reader calls**: `ReadCoreAsync` on a context bound to the same transaction, as
+  the metadata-evaluation scenario does.
+- **`RecentFormPostgreSqlTests.cs`**: `[GuardedPostgreSqlFact]` tests in the
+  existing "Rollback-only PostgreSQL" collection, category `PostgreSQLLive`.
+
+## 7. Scenarios and acceptance (P4-3/P4-4)
+
+Mapped to the 4A orders. Every test also asserts:
+- the fixture-owned transaction is unchanged
+- no tracked entities are left
+- after rollback, a fresh read finds none of its rows
+
+**Order 3, constraints** (savepoint probes, as in the existing `Constraints`
+scenarios):
+- valid rows succeed
+- these must fail:
+  - a duplicate batch idempotency key
+  - mismatched state, season, provider or scope across batch, version, checkpoint and
+    membership
+  - wrong-generation membership
+  - an orphan reference
+  - malformed FINISHED or presence fields
+  - deleting a referenced version or checkpoint
+- the D-P4-2 absence checks fail with `42501`
+
+**Order 4, atomicity and rollback:**
+- A full 380-fixture publication through `ExecuteAsync`. At the commit point, the
+  same transaction sees the checkpoint with 380 members, generation +1 and the
+  pointer set. The second session sees the generation-zero state only.
+- After a fault at each of the four fault points: nothing partial is visible to
+  the second session, and after rollback the prior state is intact.
+
+**Order 5, fencing (partial under D-P4-1 (a)):**
+- Session A holds the advisory and state locks. Session B blocks in
+  `LockStateAsync` (observed through `pg_blocking_pids`) and times out within its
+  bounded wait.
+- After A rolls back, B continues against the unchanged baseline.
+- Two runs in one transaction with the same captured baseline: the second is
+  rejected as stale, matching the existing offline test, now with real SQL.
+- **Unverified under (a):** stale rejection after A's *committed* publish.
+
+**Order 6, adverse evidence:**
+- An invalidation-only run keeps the evidence and the baseline, increments the
+  generation, invalidates coverage and clears the pointer, including when
+  reconciliation fails.
+- **Unverified:** a lost response after a real COMMIT, and `CommitUnknown` recovery.
+
+**Order 7, reader:**
+- After a probe publication, `ReadCoreAsync` (inside the commit probe or the same
+  transaction) matches the offline calculator for:
+  - zero to four, exactly five and more than five eligible matches
+  - W/D/L
+  - unfinished matches excluded
+  - cutoff and expiry boundaries
+- These states must be rejected:
+  - Complete=true with 379 members (whole checkpoint refused)
+  - newest standings without coverage (unavailable, no fallback)
+  - retained invalidation-only evidence (blocks reading)
+- The reader's statement count is exactly 1.
+
+**Order 8, ordering and plan shape:**
+- Adversarial UUIDs and tied kickoffs: PostgreSQL `uuid::text COLLATE "C"` order
+  equals the .NET order, and the top-five selection is identical.
+- `EXPLAIN` (without ANALYZE) of the reader statement on the 380-fixture dataset
+  is recorded as evidence. It is not compared against budgets (D-P4-4).
+
+**Order 9, completion:**
+- Fresh sessions see no residue.
+- The public `ApplyAsync` and `ReadAsync` still throw.
+- The DI registrations are unchanged; an existing offline test covers this, and it
+  is rerun.
+
+**Expected outcome:** all new live tests pass, the existing 84 still pass, and the
+offline suite stays green with 0 warnings. A failure that points to production code
+is recorded and stops progress. Tests are never relaxed to pass.
+
+## 8. Risks
+
+- **The decorator must not hide real behaviour.** It changes only the commit step.
+  A review check in P4-3: the diff adds no production-code change, and the decorator
+  forwards every other member unchanged.
+- **Run time.** 380 fixtures at `MaxBatchSize(1)`, rolled back per test. The
+  seeding is shared within one transaction per scenario. Expect seconds per test;
+  if the suite exceeds about 2 minutes, report it rather than batch-tune.
+- **Connection limit 4.** At most 2 sessions per scenario. The collection already
+  runs serially.
+- **Synthetic evidence assertions are not authority** (Priority 2 doc). The tests
+  prove mechanics, not that any source is trustworthy.
+- **A production defect found here** is reported with evidence. It is fixed only
+  through a separate plan, because it touches gated code.
+
+## 9. Changes this plan would make (after approvals)
+
+- `docs/sql/postgres-test-app-canonical-grants-{provision,contract,rollback}.sql`
+  (P4-1), if D-P4-2 (a)
+- New test files in `tests/SportStats.IntegrationTests` (P4-3), plus a small
+  extension of the scenario interceptor's approved-insert list
+- Records in this document (P4-1, P4-2, P4-4, P4-6)
+
+**Not changed:**
+- production code and DI
+- the migrations and the schema
+- the fixture guards
+- the `NeverCommitInterceptor`
+- the public gates
+- other roles
+
+## 10. Approvals needed now
+
+1. Approve this plan and the four decisions:
+   - D-P4-1: (a) never-commit with a commit probe (recommended), or (b) a commit
+     harness as well
+   - D-P4-2: (a) narrow `sportstats_app` extension (recommended), or (b) separate
+     roles
+   - D-P4-3: authorize the internal test route
+   - D-P4-4: defer the measured performance matrix (recommended), or include it now
+2. P4-1, writing the grant scripts, follows. Applying them (P4-2) is a separate
+   approval.
+
+## P4-0 record, 2026-12-11: decisions
+
+The user approved this plan with all recommended options:
+- D-P4-1 (a): never commit; a commit-probe session decorator; three cases recorded
+  as unverified
+- D-P4-2 (a): narrow `sportstats_app` extension
+- D-P4-3: the internal test route is authorized for test-only synthetic scenarios
+- D-P4-4: the measured performance matrix is deferred to P4-C, with budgets approved
+  first
+
+## P4-1 record, 2026-12-11: grant scripts and offline review
+
+| Script | SHA-256 | Commits |
+| --- | --- | --- |
+| `docs/sql/postgres-test-app-canonical-grants-provision.sql` | `70f2bb521148f624076badeb4f6282d2c54f514ddfb070e6cc52b65d1018ae23` | yes |
+| `docs/sql/postgres-test-app-canonical-grants-contract.sql` | `293a9363ad1f220ee53159afb98464e7cebf25e4eecfed3a0c7a03ac1e81056b` | no (read-only, `BEGIN READ ONLY ... ROLLBACK`) |
+| `docs/sql/postgres-test-app-canonical-grants-rollback.sql` | `7e09691d6852e86d3a4dd8c31ca4a1dfd99f5c975fc5aa4f500a781a4a0c27fa` | yes (separate approval; not part of the normal sequence) |
+
+All three files are ASCII with LF line endings. Recompute the hashes before running,
+because `core.autocrlf=true` may rewrite the line endings on checkout.
+
+**Grants (provision):**
+- `SELECT, INSERT` on `football.season_ingestion_state`, `ingestion_batches`,
+  `match_versions`, `coverage_checkpoints`, `checkpoint_matches`
+- column `UPDATE` on `season_ingestion_state("Generation", "CurrentCheckpointId",
+  "ManifestBaselineId")`
+- column `UPDATE` on `coverage_checkpoints("InvalidatedAtUtc", "InvalidationReason",
+  "SuccessorId")`
+
+There are 16 new explicit ACL entries, 56 in total.
+
+**Derivation, checked against the code:**
+- The update and lock statements in `src` (`grep ExecuteUpdate|ExecuteDelete|
+  EntityState.Modified|Remove|FOR UPDATE|FOR SHARE|LOCK TABLE`, migrations
+  excluded) are exactly `EfCombinedIngestionSession.cs:47` (the `FOR UPDATE` row
+  lock) and `:193` (`ExecuteUpdate` of the 3 checkpoint columns).
+- `FootballSeasonIngestionState.Advance` (`CanonicalPersistence.cs:69-71`) sets
+  exactly the 3 state columns.
+- PostgreSQL's `FOR UPDATE` needs `UPDATE` on at least one column, which the
+  column grant satisfies.
+- `Generation` is the state's concurrency token (`CanonicalPersistenceConfiguration.cs:36`).
+  EF's `WHERE` on it needs `SELECT`, which the table-level `SELECT` gives.
+- No `HasColumnName` remapping exists, so the column names equal the property
+  names. The precondition still checks that all 6 columns exist on the named tables.
+- FK checks run with the owner's rights, so no `REFERENCES` is needed. No sequences
+  exist (all keys are UUIDs).
+
+**Review findings:**
+- **G1 (accepted).** A writer path that changes a tracked canonical entity through
+  another domain method would need an `UPDATE` not covered here. The grep found
+  none. If P4-4 shows a `42501`, it is evidence for review; grants are not widened.
+- **G2 (by design).** The R3 contract (`postgres-test-app-role-contract.sql`) fails
+  checks 8 and 9 once these grants exist. The new contract supersedes it: R3 checks
+  1-12 with check 8 narrowed to the history table, check 9 at 56 entries, and new
+  checks 13 (canonical table privileges) and 14 (exact column `UPDATE`). After the
+  rollback script, the R3 contract applies again.
+- **G3 (accepted).** `has_table_privilege(..., 'UPDATE')` counts only table-level
+  grants, so the postcondition and check 13 can require "no table-level `UPDATE`"
+  while check 14 requires the exact 6 column grants.
+- **G4 (verified statically).** In every DO body, each line has an even number of
+  single quotes. Casts to `regclass` run only after the table-existence check,
+  because PL/pgSQL evaluates statements in order.
+- **G5 (limit).** No SQL was parsed or executed against a server. P4-2 is the first
+  execution, and its precondition fails closed before any change.
+
+**Verdict:** ready for P4-2. Applying the provision and running the contract need
+your separate approval.
