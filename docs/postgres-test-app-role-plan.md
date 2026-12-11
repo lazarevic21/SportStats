@@ -252,3 +252,55 @@ SHA-256 pinned.
 
 Not verified: none of the scripts has been parsed or executed by PostgreSQL. Their
 first run is R3, then the contract.
+
+## R3 record, 2026-12-11 (applied, approved)
+
+The user approved R3 after a briefing on both roles. A first attempt stopped before
+contacting the database because the Docker engine was not running. Nothing was
+changed then.
+
+**Target:** container `sportstats-pg-test` (image `postgres:17`, state running,
+health healthy), database `sportstats_test`, server_version_num 170011.
+
+**Provision:**
+- Script `docs/sql/postgres-test-app-role-provision.sql`, from commit `f8f5cd5`.
+- SHA-256 `43ab8364…9384` was checked twice: before the run and in the run command
+  itself. The file has LF line endings and no BOM.
+- It ran in one psql session inside the container as `sportstats_test`, with
+  `psql -X -v ON_ERROR_STOP=1`, the script on stdin and no `-1`.
+- Output: `BEGIN`, 3 × `SET`, `DO` (precondition), `CREATE ROLE`, 3 × `GRANT`,
+  `DO` (postcondition), `COMMIT`. Exit code 0.
+- This was the script's first parse by PostgreSQL.
+
+**Contract:**
+- Script `docs/sql/postgres-test-app-role-contract.sql`, SHA-256 `0880c612…3895`,
+  checked immediately before the run.
+- It ran inside the documented wrapper (`BEGIN TRANSACTION READ ONLY`,
+  `SET LOCAL` of search_path, standard_conforming_strings, lock_timeout and
+  statement_timeout, then `ROLLBACK`), with `psql -X -q -t -A -F '|' -v ON_ERROR_STOP=1`.
+  Exit code 0.
+- This was the contract's first parse by PostgreSQL.
+
+**Result: PASS.** Checks 1–12 and OVERALL (99) are all `t`:
+
+| Check | Observed |
+| --- | --- |
+| 1 target identity | database `sportstats_test`, 170011, not in recovery |
+| 3 role attributes | role exists, connection limit 4, all attributes exact |
+| 7 legacy tables | 12/12; failing and missing lists empty |
+| 8 excluded tables | 6/6 with no privilege; failing and missing lists empty |
+| 9 explicit ACL | exactly 40 entries; missing and extra lists empty |
+| 11 ownership and RLS | 18 tables, all owned by `sportstats_test`, no RLS |
+| 12 history | 5 rows, head `20261210212551_IndexedTextByteBounds` |
+
+**State after R3:**
+- `sportstats_app` exists with `PASSWORD NULL`, so it cannot log in yet.
+- No other role, object, ownership, RLS, `PUBLIC` or server setting was changed.
+
+**Next:**
+- R4: the user sets the password with `\password sportstats_app` and keeps the
+  connection string private.
+- R5: the user runs the live tests and shares only the pass/fail counts and the
+  names of failing tests.
+- Rollback, if ever needed: `docs/sql/postgres-test-app-role-rollback.sql`
+  (`5f5bd3f3…74c5`). It needs separate approval.
