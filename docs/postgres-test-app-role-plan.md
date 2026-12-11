@@ -423,3 +423,39 @@ the table is empty again.
   and OVERALL are all `t`, so the role, its grants, ownership and history are
   unchanged.
 - **Next:** the operator reruns R5.
+
+## R5 run 3 record, 2026-12-11 (after S1)
+
+**Result:** 84 run, **74 passed, 10 failed**, 0 skipped. **No `42501` permission
+error occurred.** The grants are confirmed at runtime for EF reads, inserts and
+updates on the legacy tables, the contention scenarios, savepoints, and the
+never-commit rollback.
+
+All 10 failures are `23505` on the unique identity indexes:
+
+| Tests | Index |
+| --- | --- |
+| `TeamPersistencePostgreSqlTests.RejectsDuplicateMappingsWithoutWrites`, `...RejectsAmbiguousMappingsWithoutWrites` | `UX_team_external_ids_identity` |
+| `MatchPersistencePostgreSqlTests.RejectsDuplicateMappingsWithoutWrites`, `...RejectsAmbiguousMappingsWithoutWrites` | `UX_match_external_ids_identity` |
+| `MatchMetadataEvaluationPostgreSqlTests.DuplicateMappingsAreRejected`, `...AmbiguousMappingsAreRejected` | `UX_match_external_ids_identity` |
+| `InitialImportPostgreSqlTests.DuplicateMappingsFailClosed`, `...AmbiguousMappingsFailClosed` | `UX_match_external_ids_identity` |
+| `ExternalIdentityAuditPostgreSqlTests.EfMigrationSafeguardRefusesLegacyDuplicatesWithoutRepair`, `StagedSafeguardRefusesLegacyDuplicatesWithoutRepair` | copied `..._idx1` on the temp copy (R2 F3) |
+
+**Cause: the tests are out of date with the schema.**
+- These scenarios seed two mapping rows with the same
+  (ProviderKey, IdentityScope, ExternalId) into the permanent tables, to check that
+  the resolver rejects duplicate or ambiguous mappings (for example
+  `TeamPostgreSqlScenarios.cs:58-68`).
+- They were written on 2026-10-15 (`4c1e824`), before
+  `20261019102703_ExternalIdentityUniqueness` (`92c681c`, 2026-10-19) added the
+  unique indexes.
+- The database now rejects that setup data itself, which is the guarantee the
+  migration was meant to add.
+
+Neither the role nor the seed caused these failures. Fixing them means changing
+the tests, which needs a separate, user-approved plan. No grant or schema change
+is indicated.
+
+**Operator note:** the password was pasted into the session transcript. It was not
+copied into any record. The operator should rotate it with
+`\password sportstats_app`.
