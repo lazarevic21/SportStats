@@ -34,6 +34,7 @@ public sealed partial class PostgreSqlTestDatabaseFixture
         var identity = new ProviderIdentity("fixture-team", Guid.NewGuid().ToString("N"), " 000team opaque ");
         var seasonIdentity = identity with { ExternalId = "season" };
         var teamIds = new HashSet<Guid>();
+        Guid originalTeamId = Guid.Empty, conflictingTeamId = Guid.Empty;
         TeamScenarioObservation? observation = null;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
         var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
@@ -62,8 +63,14 @@ public sealed partial class PostgreSqlTestDatabaseFixture
                     var other = new FootballTeam(Guid.NewGuid(), "Original");
                     target = other.Id; teamIds.Add(other.Id); context.Add(other);
                 }
-                var alias = scenario == TeamScenario.TrustedAliases ? identity with { ProviderKey = "trusted-other", IdentityScope = "trusted-scope" } : identity;
-                context.Add(new FootballTeamExternalIdentity(Guid.NewGuid(), alias.ProviderKey, alias.IdentityScope, alias.ExternalId, target));
+                if (scenario == TeamScenario.TrustedAliases)
+                {
+                    var alias = identity with { ProviderKey = "trusted-other", IdentityScope = "trusted-scope" };
+                    context.Add(new FootballTeamExternalIdentity(Guid.NewGuid(), alias.ProviderKey, alias.IdentityScope, alias.ExternalId, target));
+                }
+                // Duplicate/ambiguous: the conflicting second mapping is no longer seeded. Since
+                // ExternalIdentityUniqueness the database refuses it, which the scenario asserts below.
+                originalTeamId = team.Id; conflictingTeamId = target;
             }
             await context.SaveChangesAsync(token);
             context.ChangeTracker.Clear();
@@ -100,9 +107,9 @@ public sealed partial class PostgreSqlTestDatabaseFixture
             }
             else if (scenario is TeamScenario.DuplicateMappings or TeamScenario.AmbiguousMappings)
             {
-                var result = await orchestrator.PersistTeamsAsync(batch, token);
-                correct = result is IdentityResolutionBatchResult.Failed failed && failed.Failure.Code ==
-                    (scenario == TeamScenario.DuplicateMappings ? IdentityResolutionFailureCode.DuplicateMappings : IdentityResolutionFailureCode.AmbiguousMappings) && scenarioInterceptor.TeamWriteCount == 0;
+                // Duplicate: same team again. Ambiguous: a second team. Either must be refused by UX_team_external_ids_identity.
+                correct = await DatabaseRejectsConflictingMappingAsync(transaction, teamMapping: true, identity, originalTeamId, conflictingTeamId, token) &&
+                    scenarioInterceptor.TeamWriteCount == 0;
             }
             else
             {

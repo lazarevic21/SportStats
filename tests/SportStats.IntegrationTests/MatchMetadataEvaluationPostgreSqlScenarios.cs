@@ -68,11 +68,10 @@ public sealed partial class PostgreSqlTestDatabaseFixture
                 new FootballTeamExternalIdentity(Guid.NewGuid(), identity.ProviderKey, identity.IdentityScope, "away", awayId));
             void Mapping(ProviderIdentity key, Guid target) => context.Add(new FootballMatchExternalIdentity(Guid.NewGuid(), key.ProviderKey, key.IdentityScope, key.ExternalId, target));
             Mapping(identity, matchId); Mapping(alias, matchId);
-            if (scenario == MetadataEvaluationScenario.DuplicateMappings) Mapping(identity, matchId);
+            // Duplicate/ambiguous: the conflicting second mapping is no longer seeded. Since
+            // ExternalIdentityUniqueness the database refuses it, which the scenario asserts below.
             if (scenario == MetadataEvaluationScenario.AmbiguousMappings)
-            {
-                context.Add(new FootballMatch(otherMatchId, season, homeMembership, awayMembership)); Mapping(identity, otherMatchId);
-            }
+                context.Add(new FootballMatch(otherMatchId, season, homeMembership, awayMembership));
             // This crossed tuple matches every SQL dimension but neither requested complete identity.
             if (scenario == MetadataEvaluationScenario.HeterogeneousBatch)
                 Mapping(identity with { ExternalId = alias.ExternalId }, matchId);
@@ -128,6 +127,13 @@ public sealed partial class PostgreSqlTestDatabaseFixture
                 }
                 catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.ForeignKeyViolation) { correct = true; }
                 finally { await transaction.RollbackToSavepointAsync("metadata_constraint", token); await transaction.ReleaseSavepointAsync("metadata_constraint", token); }
+            }
+            else if (scenario is MetadataEvaluationScenario.DuplicateMappings or MetadataEvaluationScenario.AmbiguousMappings)
+            {
+                // Duplicate: same match again. Ambiguous: a second match. Either must be refused by
+                // UX_match_external_ids_identity; the evaluation service is not run for this unreachable state.
+                correct = await DatabaseRejectsConflictingMappingAsync(transaction, teamMapping: false, identity, matchId,
+                    scenario == MetadataEvaluationScenario.DuplicateMappings ? matchId : otherMatchId, token);
             }
             else if (scenario == MetadataEvaluationScenario.Cancellation)
             {

@@ -30,7 +30,8 @@ public sealed class MatchMetadataEvaluationPostgreSqlTests
         });
         if (scenario is MetadataEvaluationScenario.Cancellation or MetadataEvaluationScenario.QueryCancellation or
             MetadataEvaluationScenario.DatabaseFailure or MetadataEvaluationScenario.DanglingMatchConstraint or
-            MetadataEvaluationScenario.MissingRelationshipConstraint)
+            MetadataEvaluationScenario.MissingRelationshipConstraint or
+            MetadataEvaluationScenario.DuplicateMappings or MetadataEvaluationScenario.AmbiguousMappings)
         {
             Assert.Empty(result.Evaluations);
             Assert.Equal(scenario is MetadataEvaluationScenario.QueryCancellation or MetadataEvaluationScenario.DatabaseFailure
@@ -39,8 +40,6 @@ public sealed class MatchMetadataEvaluationPostgreSqlTests
 
         var expectedFailure = scenario switch
         {
-            MetadataEvaluationScenario.DuplicateMappings => IdentityResolutionFailureCode.DuplicateMappings,
-            MetadataEvaluationScenario.AmbiguousMappings => IdentityResolutionFailureCode.AmbiguousMappings,
             MetadataEvaluationScenario.MissingMatchMapping or MetadataEvaluationScenario.MissingSeasonMapping or
                 MetadataEvaluationScenario.MissingTeamMapping => IdentityResolutionFailureCode.MissingReference,
             MetadataEvaluationScenario.WrongSeason or MetadataEvaluationScenario.WrongHome or

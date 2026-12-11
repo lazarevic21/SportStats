@@ -30,6 +30,7 @@ public sealed partial class PostgreSqlTestDatabaseFixture
         var seasonIdentity = identity with { ExternalId = "season" };
         var homeIdentity = identity with { ExternalId = "home" }; var awayIdentity = identity with { ExternalId = "away" };
         var matchIds = new HashSet<Guid>(); var teamIds = new HashSet<Guid>();
+        Guid originalMatchId = Guid.Empty, conflictingMatchId = Guid.Empty;
         MatchScenarioObservation? observation = null;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
         var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
@@ -73,8 +74,11 @@ public sealed partial class PostgreSqlTestDatabaseFixture
                     {
                         var other = new FootballMatch(Guid.NewGuid(), season, homeMembership, awayMembership); context.Add(other); matchIds.Add(other.Id); target = other.Id;
                     }
-                    var mappingIdentity = scenario == MatchScenario.TrustedAliases ? alias : identity;
-                    context.Add(new FootballMatchExternalIdentity(Guid.NewGuid(), mappingIdentity.ProviderKey, mappingIdentity.IdentityScope, mappingIdentity.ExternalId, target));
+                    // Duplicate/ambiguous: the conflicting second mapping is no longer seeded. Since
+                    // ExternalIdentityUniqueness the database refuses it, which the scenario asserts below.
+                    if (scenario == MatchScenario.TrustedAliases)
+                        context.Add(new FootballMatchExternalIdentity(Guid.NewGuid(), alias.ProviderKey, alias.IdentityScope, alias.ExternalId, target));
+                    originalMatchId = match.Id; conflictingMatchId = target;
                 }
             }
             if (scenario == MatchScenario.NullMetadata)
@@ -109,9 +113,15 @@ public sealed partial class PostgreSqlTestDatabaseFixture
                 correct = expected && scenarioInterceptor.EarlierInsertObserved && matchIds.Count > 0 &&
                     !await context.FootballMatches.AnyAsync(m => matchIds.Contains(m.Id), token) && !await context.FootballMatchExternalIdentities.AnyAsync(m => matchIds.Contains(m.MatchId), token);
             }
-            else if (scenario is MatchScenario.DuplicateMappings or MatchScenario.AmbiguousMappings or MatchScenario.WrongSeason or MatchScenario.WrongHome or MatchScenario.WrongAway or MatchScenario.MissingMembership or MatchScenario.SameTeam or MatchScenario.MissingSeason or MatchScenario.MissingTeam)
+            else if (scenario is MatchScenario.DuplicateMappings or MatchScenario.AmbiguousMappings)
             {
-                var expected = scenario switch { MatchScenario.DuplicateMappings => IdentityResolutionFailureCode.DuplicateMappings, MatchScenario.AmbiguousMappings => IdentityResolutionFailureCode.AmbiguousMappings,
+                // Duplicate: same match again. Ambiguous: a second match. Either must be refused by UX_match_external_ids_identity.
+                correct = await DatabaseRejectsConflictingMappingAsync(transaction, teamMapping: false, identity, originalMatchId, conflictingMatchId, token) &&
+                    scenarioInterceptor.MatchWriteCount == 0;
+            }
+            else if (scenario is MatchScenario.WrongSeason or MatchScenario.WrongHome or MatchScenario.WrongAway or MatchScenario.MissingMembership or MatchScenario.SameTeam or MatchScenario.MissingSeason or MatchScenario.MissingTeam)
+            {
+                var expected = scenario switch {
                     MatchScenario.MissingMembership or MatchScenario.MissingSeason or MatchScenario.MissingTeam => IdentityResolutionFailureCode.MissingReference, _ => IdentityResolutionFailureCode.RelationshipConflict };
                 var result = await orchestrator.PersistMatchesAsync(batch, token);
                 correct = result is IdentityResolutionBatchResult.Failed failed && failed.Failure.Code == expected && scenarioInterceptor.MatchWriteCount == 0;

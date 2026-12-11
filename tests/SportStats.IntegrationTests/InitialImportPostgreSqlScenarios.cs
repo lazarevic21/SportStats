@@ -121,11 +121,10 @@ public sealed partial class PostgreSqlTestDatabaseFixture
                         var other = new FootballMatch(Guid.NewGuid(), canonicalSeason, memberships.Single(x => x.TeamId == original.HomeTeamId), memberships.Single(x => x.TeamId == original.AwayTeamId));
                         context.Add(other); target = other.Id;
                     }
-                    context.Add(new FootballMatchExternalIdentity(Guid.NewGuid(), match.Identity.ProviderKey, match.Identity.IdentityScope, match.Identity.ExternalId, target));
                     await context.SaveChangesAsync(token); context.ChangeTracker.Clear();
-                    var rejected = await store.ApplyWithinTransactionAsync(batch, token);
-                    var expected = scenario == InitialImportScenario.DuplicateMappings ? SportStats.Application.Football.IdentityResolution.IdentityResolutionFailureCode.DuplicateMappings : SportStats.Application.Football.IdentityResolution.IdentityResolutionFailureCode.AmbiguousMappings;
-                    correct &= !rejected.Success && rejected.Conflicts.Any(x => x.Code == expected);
+                    // Since ExternalIdentityUniqueness the database refuses a second mapping for the same identity,
+                    // whether it points at the same match (duplicate) or another one (ambiguous).
+                    correct &= await DatabaseRejectsConflictingMappingAsync(transaction, teamMapping: false, match.Identity, original.Id, target, token);
                     trackingEmpty = !context.ChangeTracker.Entries().Any();
                 }
                 if (scenario == InitialImportScenario.Constraints)
