@@ -53,3 +53,6 @@ Desktop.ini
 
 # Keep dependency lockfiles and EF migrations tracked.
 # Tracked configuration files must contain placeholders only, never secrets.
+
+# Local browser-verification artifacts (screenshots, browser profiles with cookies)
+.verification/
