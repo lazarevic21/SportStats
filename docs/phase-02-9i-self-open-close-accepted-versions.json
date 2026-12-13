@@ -1,0 +1,50 @@
+[
+    {
+        "File":  "tools/SportStats.BackupRecovery/Verify-LocalHbaSelf.ps1",
+        "Sha256":  "7A160041C794CEADAA85CDD080CADDAB88C991BD331B51CEC7227E86F7278ED3",
+        "DatabaseReview":  "PH29I-SELF-OPEN-CLOSE-DB-20261022-01",
+        "SecurityReview":  "PH29I-SELF-OPEN-CLOSE-SEC-20261022-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/LocalHbaSelfValidation.ps1",
+        "Sha256":  "DC013EE11C7074DDED3313276F7EEBBA79D93D82034F7D0D3849DAE263915505",
+        "DatabaseReview":  "PH29I-SELF-OPEN-CLOSE-DB-20261022-01",
+        "SecurityReview":  "PH29I-SELF-OPEN-CLOSE-SEC-20261022-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/Test-LocalHbaSelf.ps1",
+        "Sha256":  "E191EC8BC5DEC67AD220EF656BEDC282F5A34E2960DE20D109FBF16B2610E845",
+        "DatabaseReview":  "PH29I-SELF-OPEN-CLOSE-DB-20261022-01",
+        "SecurityReview":  "PH29I-SELF-OPEN-CLOSE-SEC-20261022-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/LocalHbaWindowsVerification.ps1",
+        "Sha256":  "DAE80C70B8CEF7FC56E3E05CBC607F15D99531B6C445955680EDE579F880A242",
+        "DatabaseReview":  "PH29I-SELF-OPEN-CLOSE-DB-20261022-01",
+        "SecurityReview":  "PH29I-SELF-OPEN-CLOSE-SEC-20261022-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/Test-LocalHbaNativeImage.ps1",
+        "Sha256":  "66F522ADC317CA58E45BB495C520D36C8AB7FCE34429A97AEC502208E7299FB7",
+        "DatabaseReview":  "PH29I-SELF-OPEN-CLOSE-DB-20261022-01",
+        "SecurityReview":  "PH29I-SELF-OPEN-CLOSE-SEC-20261022-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/Test-LocalHbaSecurity.ps1",
+        "Sha256":  "4DACC2E8AB443A39EDAFD85BEA1EC20B91E74D87B08AF7734757894B1A1EE2ED",
+        "DatabaseReview":  "PH29I-SELF-OPEN-CLOSE-DB-20261022-01",
+        "SecurityReview":  "PH29I-SELF-OPEN-CLOSE-SEC-20261022-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/Verify-LocalHbaSecurity.ps1",
+        "Sha256":  "58EA3B749584EA4086FBCF5E79622FF9BDFBD7636EC53A499B82629939051C12",
+        "DatabaseReview":  "PH29I-SELF-OPEN-CLOSE-DB-20261022-01",
+        "SecurityReview":  "PH29I-SELF-OPEN-CLOSE-SEC-20261022-01"
+    },
+    {
+        "File":  "docs/phase-02-9i-self-open-close-validation.md",
+        "Sha256":  "1A52C42F244DD8DFD278E9B60F1A62A5B4A56550AB17A6E50928A960FF79CB05",
+        "DatabaseReview":  "PH29I-SELF-OPEN-CLOSE-DB-20261022-01",
+        "SecurityReview":  "PH29I-SELF-OPEN-CLOSE-SEC-20261022-01"
+    }
+]

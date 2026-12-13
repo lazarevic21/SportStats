@@ -1,0 +1,44 @@
+[
+    {
+        "File":  "tools/SportStats.BackupRecovery/Verify-LocalHbaSecurity.ps1",
+        "Sha256":  "7836382754B413101EBED7259BD1EC8DC4B43F2D8D3B4C3C935E4D3687F33C71",
+        "DatabaseReview":  "PH29I-LOCAL-HBA-DB-20261021-01",
+        "SecurityReview":  "PH29I-LOCAL-HBA-SEC-20261021-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/LocalHbaVerification.ps1",
+        "Sha256":  "DDD7C80E5F551E048CC8C1491DFF9BCE2A582DF5A006DB4B2A1682672310E08F",
+        "DatabaseReview":  "PH29I-LOCAL-HBA-DB-20261021-01",
+        "SecurityReview":  "PH29I-LOCAL-HBA-SEC-20261021-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/LocalHbaWindowsVerification.ps1",
+        "Sha256":  "5B06CAF0DBC7FCCA324BCBC943C26A3FE42A93601E045A64A89FF73B4FDE4D64",
+        "DatabaseReview":  "PH29I-LOCAL-HBA-DB-20261021-01",
+        "SecurityReview":  "PH29I-LOCAL-HBA-SEC-20261021-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/Test-LocalHbaSecurity.ps1",
+        "Sha256":  "9A70E8EB3037942DFB328F8687718DEDE5A35675382B4CD8C47199F8C4D23792",
+        "DatabaseReview":  "PH29I-LOCAL-HBA-DB-20261021-01",
+        "SecurityReview":  "PH29I-LOCAL-HBA-SEC-20261021-01"
+    },
+    {
+        "File":  "docs/phase-02-9i-simplified-local-hba-verification.md",
+        "Sha256":  "CD58AC9F532B43732E581E15B879DC44A14DBCD33FAC96E2FB5F3CB2C874839E",
+        "DatabaseReview":  "PH29I-LOCAL-HBA-DB-20261021-01",
+        "SecurityReview":  "PH29I-LOCAL-HBA-SEC-20261021-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/HbaOsReview.ps1",
+        "Sha256":  "C9D2B6F828738747F65C770ADC1451589FB25EA80099A3C40EB99421163E4B84",
+        "DatabaseReview":  "PH29I-LOCAL-HBA-DB-20261021-01",
+        "SecurityReview":  "PH29I-LOCAL-HBA-SEC-20261021-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/HbaOsWindows.ps1",
+        "Sha256":  "00962EE29DA54155E4077007CD13268417EEFCF553F0B630357CB8D7ED7331D5",
+        "DatabaseReview":  "PH29I-LOCAL-HBA-DB-20261021-01",
+        "SecurityReview":  "PH29I-LOCAL-HBA-SEC-20261021-01"
+    }
+]

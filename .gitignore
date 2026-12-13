@@ -43,6 +43,21 @@ pnpm-debug.log*
 **/pgdata/
 *.dump
 *.backup
+# Defense in depth for accidental copies of the Phase 2.9I protected evidence.
+# The procedure still requires all real recovery artifacts outside this checkout.
+source.manifest
+restored.manifest
+source.schema.sql
+restored.schema.sql
+globals.no-passwords.sql
+restore-prerequisites.sql
+archive.toc
+archive.sha256
+privileges.jsonl
+prerequisites.jsonl
+security.jsonl
+data.jsonl
+recovery-evidence/
 
 # OS and editor state
 .DS_Store

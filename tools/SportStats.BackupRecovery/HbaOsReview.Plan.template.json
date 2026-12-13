@@ -1,0 +1,25 @@
+{
+  "Target": { "Host": "127.0.0.1", "Port": 5432, "Database": "sportstats_test", "Version": "18.6", "ClusterIdentifier": "7695811824955025708", "Admin": "postgres", "BackupRole": "sportstats_backup" },
+  "ServiceName": "REQUIRES_PRIVATE_DISCOVERY",
+  "ServiceSid": "REQUIRES_PRIVATE_DISCOVERY",
+  "ServiceCommandSha256": "REQUIRES_PRIVATE_DISCOVERY",
+  "ServiceExecutablePath": "REQUIRES_PRIVATE_DISCOVERY",
+  "ServiceExecutableSha256": "REQUIRES_PRIVATE_DISCOVERY",
+  "RuntimeExecutablePath": "REQUIRES_PRIVATE_DISCOVERY",
+  "RuntimeExecutableSha256": "REQUIRES_PRIVATE_DISCOVERY",
+  "RuntimeCommandSha256": "REQUIRES_PRIVATE_DISCOVERY",
+  "DataDirectory": "REQUIRES_PRIVATE_DISCOVERY",
+  "HbaPath": "REQUIRES_PRIVATE_DISCOVERY",
+  "ConfigPaths": [ "REQUIRES_PRIVATE_DISCOVERY" ],
+  "TrustedSids": [],
+  "PinnedRoots": [ "REQUIRES_PRIVATE_DISCOVERY" ],
+  "Files": [
+    { "Path": "REQUIRES_PRIVATE_DISCOVERY", "Kind": "HBA", "Sha256": "REQUIRES_PRIVATE_DISCOVERY" },
+    { "Path": "REQUIRES_PRIVATE_DISCOVERY", "Kind": "CONFIG", "Sha256": "REQUIRES_PRIVATE_DISCOVERY" },
+    { "Path": "REQUIRES_PRIVATE_DISCOVERY", "Kind": "VERSION", "Sha256": "REQUIRES_PRIVATE_DISCOVERY" },
+    { "Path": "REQUIRES_PRIVATE_DISCOVERY", "Kind": "CONTROL", "Sha256": "REQUIRES_PRIVATE_DISCOVERY" },
+    { "Path": "REQUIRES_PRIVATE_DISCOVERY", "Kind": "PID", "Sha256": "REQUIRES_PRIVATE_DISCOVERY" },
+    { "Path": "REQUIRES_PRIVATE_DISCOVERY", "Kind": "OPTS", "Sha256": "REQUIRES_PRIVATE_DISCOVERY" }
+  ],
+  "Directories": []
+}

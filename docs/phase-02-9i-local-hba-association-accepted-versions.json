@@ -1,0 +1,56 @@
+[
+    {
+        "File":  "tools/SportStats.BackupRecovery/Verify-LocalHbaSecurity.ps1",
+        "Sha256":  "58EA3B749584EA4086FBCF5E79622FF9BDFBD7636EC53A499B82629939051C12",
+        "DatabaseReview":  "PH29I-LOCAL-HBA-NATIVE-STAGE-DB-20261022-01",
+        "SecurityReview":  "PH29I-LOCAL-HBA-NATIVE-STAGE-SEC-20261022-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/LocalHbaVerification.ps1",
+        "Sha256":  "DDD7C80E5F551E048CC8C1491DFF9BCE2A582DF5A006DB4B2A1682672310E08F",
+        "DatabaseReview":  "PH29I-LOCAL-HBA-NATIVE-STAGE-DB-20261022-01",
+        "SecurityReview":  "PH29I-LOCAL-HBA-NATIVE-STAGE-SEC-20261022-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/LocalHbaWindowsVerification.ps1",
+        "Sha256":  "1DDE87ED90EF338E63592B9DBC58EC40F6F3100DF621291B5718943850747ACC",
+        "DatabaseReview":  "PH29I-LOCAL-HBA-NATIVE-STAGE-DB-20261022-01",
+        "SecurityReview":  "PH29I-LOCAL-HBA-NATIVE-STAGE-SEC-20261022-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/Test-LocalHbaSecurity.ps1",
+        "Sha256":  "4DACC2E8AB443A39EDAFD85BEA1EC20B91E74D87B08AF7734757894B1A1EE2ED",
+        "DatabaseReview":  "PH29I-LOCAL-HBA-NATIVE-STAGE-DB-20261022-01",
+        "SecurityReview":  "PH29I-LOCAL-HBA-NATIVE-STAGE-SEC-20261022-01"
+    },
+    {
+        "File":  "docs/phase-02-9i-simplified-local-hba-verification.md",
+        "Sha256":  "979FE57D914AAD461AABE8651D2AA9F42F9DC3CA62C562268A19C15B17324867",
+        "DatabaseReview":  "PH29I-LOCAL-HBA-NATIVE-STAGE-DB-20261022-01",
+        "SecurityReview":  "PH29I-LOCAL-HBA-NATIVE-STAGE-SEC-20261022-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/HbaOsReview.ps1",
+        "Sha256":  "C9D2B6F828738747F65C770ADC1451589FB25EA80099A3C40EB99421163E4B84",
+        "DatabaseReview":  "PH29I-LOCAL-HBA-NATIVE-STAGE-DB-20261022-01",
+        "SecurityReview":  "PH29I-LOCAL-HBA-NATIVE-STAGE-SEC-20261022-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/HbaOsWindows.ps1",
+        "Sha256":  "00962EE29DA54155E4077007CD13268417EEFCF553F0B630357CB8D7ED7331D5",
+        "DatabaseReview":  "PH29I-LOCAL-HBA-NATIVE-STAGE-DB-20261022-01",
+        "SecurityReview":  "PH29I-LOCAL-HBA-NATIVE-STAGE-SEC-20261022-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/Test-LocalHbaNativeImage.ps1",
+        "Sha256":  "CF7478FB0BA935FA038DA35E6FA1FB5B62B29DCE0B825F2D565E086631122893",
+        "DatabaseReview":  "PH29I-LOCAL-HBA-NATIVE-STAGE-DB-20261022-01",
+        "SecurityReview":  "PH29I-LOCAL-HBA-NATIVE-STAGE-SEC-20261022-01"
+    },
+    {
+        "File":  "docs/phase-02-9i-native-process-image-fallback.md",
+        "Sha256":  "C152BF75A74A3D307FB36A720AE467CAF47242A064BF7EFAEEE32280D0B977C1",
+        "DatabaseReview":  "PH29I-LOCAL-HBA-NATIVE-STAGE-DB-20261022-01",
+        "SecurityReview":  "PH29I-LOCAL-HBA-NATIVE-STAGE-SEC-20261022-01"
+    }
+]

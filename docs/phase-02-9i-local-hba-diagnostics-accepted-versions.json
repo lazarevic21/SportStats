@@ -1,0 +1,44 @@
+[
+    {
+        "File":  "tools/SportStats.BackupRecovery/Verify-LocalHbaSecurity.ps1",
+        "Sha256":  "A06E0CE1787AADD4C8F405F14F57A098839EDD29B4C933C7D87528A460DB8179",
+        "DatabaseReview":  "PH29I-LOCAL-HBA-DIAG-DB-20261021-01",
+        "SecurityReview":  "PH29I-LOCAL-HBA-DIAG-SEC-20261021-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/LocalHbaVerification.ps1",
+        "Sha256":  "DDD7C80E5F551E048CC8C1491DFF9BCE2A582DF5A006DB4B2A1682672310E08F",
+        "DatabaseReview":  "PH29I-LOCAL-HBA-DIAG-DB-20261021-01",
+        "SecurityReview":  "PH29I-LOCAL-HBA-DIAG-SEC-20261021-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/LocalHbaWindowsVerification.ps1",
+        "Sha256":  "2F7FE524E21AA6BDE297E72B3F2B9DF8DCC20360986EB5D841E1D2E91C991D6D",
+        "DatabaseReview":  "PH29I-LOCAL-HBA-DIAG-DB-20261021-01",
+        "SecurityReview":  "PH29I-LOCAL-HBA-DIAG-SEC-20261021-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/Test-LocalHbaSecurity.ps1",
+        "Sha256":  "3D21EBBFBFE66E8DC40AE2584C4EFF6C80DB6368DA58440BC0EC2E4E236F5633",
+        "DatabaseReview":  "PH29I-LOCAL-HBA-DIAG-DB-20261021-01",
+        "SecurityReview":  "PH29I-LOCAL-HBA-DIAG-SEC-20261021-01"
+    },
+    {
+        "File":  "docs/phase-02-9i-simplified-local-hba-verification.md",
+        "Sha256":  "425D481760F327F8A356545715DC36C2445A0E47652D894954CD980D399D5E36",
+        "DatabaseReview":  "PH29I-LOCAL-HBA-DIAG-DB-20261021-01",
+        "SecurityReview":  "PH29I-LOCAL-HBA-DIAG-SEC-20261021-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/HbaOsReview.ps1",
+        "Sha256":  "C9D2B6F828738747F65C770ADC1451589FB25EA80099A3C40EB99421163E4B84",
+        "DatabaseReview":  "PH29I-LOCAL-HBA-DIAG-DB-20261021-01",
+        "SecurityReview":  "PH29I-LOCAL-HBA-DIAG-SEC-20261021-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/HbaOsWindows.ps1",
+        "Sha256":  "00962EE29DA54155E4077007CD13268417EEFCF553F0B630357CB8D7ED7331D5",
+        "DatabaseReview":  "PH29I-LOCAL-HBA-DIAG-DB-20261021-01",
+        "SecurityReview":  "PH29I-LOCAL-HBA-DIAG-SEC-20261021-01"
+    }
+]

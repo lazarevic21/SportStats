@@ -1,0 +1,68 @@
+[
+    {
+        "File":  "tools/SportStats.BackupRecovery/LocalHbaWindowsVerification.ps1",
+        "Sha256":  "BD36DA48B46E6F3B924D31BD0CF9D91E01F9A012DEA005E535D3D37E76B7BCE8",
+        "DatabaseReview":  "PH29I-TARGET-OPEN-DB-20261023-01",
+        "SecurityReview":  "PH29I-TARGET-OPEN-SEC-20261023-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/Verify-LocalHbaSecurity.ps1",
+        "Sha256":  "3CFA87271BB773A12F6D1703471439693F92F96206C04616D86A455CE45F84F2",
+        "DatabaseReview":  "PH29I-TARGET-OPEN-DB-20261023-01",
+        "SecurityReview":  "PH29I-TARGET-OPEN-SEC-20261023-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/Test-LocalHbaTargetOpen.ps1",
+        "Sha256":  "5111C7D27247073CE04A6423D219F417849D195AA35875D3718B9E3EC76B0F33",
+        "DatabaseReview":  "PH29I-TARGET-OPEN-DB-20261023-01",
+        "SecurityReview":  "PH29I-TARGET-OPEN-SEC-20261023-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/Test-LocalHbaNativeImage.ps1",
+        "Sha256":  "45460FE2ADABB39766EAF7B4124071A1844C955A032BD56F9369981E8451F2DD",
+        "DatabaseReview":  "PH29I-TARGET-OPEN-DB-20261023-01",
+        "SecurityReview":  "PH29I-TARGET-OPEN-SEC-20261023-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/Test-LocalHbaSecurity.ps1",
+        "Sha256":  "4DACC2E8AB443A39EDAFD85BEA1EC20B91E74D87B08AF7734757894B1A1EE2ED",
+        "DatabaseReview":  "PH29I-TARGET-OPEN-DB-20261023-01",
+        "SecurityReview":  "PH29I-TARGET-OPEN-SEC-20261023-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/Test-LocalHbaSelf.ps1",
+        "Sha256":  "E191EC8BC5DEC67AD220EF656BEDC282F5A34E2960DE20D109FBF16B2610E845",
+        "DatabaseReview":  "PH29I-TARGET-OPEN-DB-20261023-01",
+        "SecurityReview":  "PH29I-TARGET-OPEN-SEC-20261023-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/LocalHbaVerification.ps1",
+        "Sha256":  "DDD7C80E5F551E048CC8C1491DFF9BCE2A582DF5A006DB4B2A1682672310E08F",
+        "DatabaseReview":  "PH29I-TARGET-OPEN-DB-20261023-01",
+        "SecurityReview":  "PH29I-TARGET-OPEN-SEC-20261023-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/LocalHbaSelfValidation.ps1",
+        "Sha256":  "DC013EE11C7074DDED3313276F7EEBBA79D93D82034F7D0D3849DAE263915505",
+        "DatabaseReview":  "PH29I-TARGET-OPEN-DB-20261023-01",
+        "SecurityReview":  "PH29I-TARGET-OPEN-SEC-20261023-01"
+    },
+    {
+        "File":  "tools/SportStats.BackupRecovery/Verify-LocalHbaSelf.ps1",
+        "Sha256":  "7A160041C794CEADAA85CDD080CADDAB88C991BD331B51CEC7227E86F7278ED3",
+        "DatabaseReview":  "PH29I-TARGET-OPEN-DB-20261023-01",
+        "SecurityReview":  "PH29I-TARGET-OPEN-SEC-20261023-01"
+    },
+    {
+        "File":  "docs/phase-02-9i-target-open-classification.md",
+        "Sha256":  "3898C66E886DED5C1908716BA459980059A41F051477081F04DFD593D4BC3F87",
+        "DatabaseReview":  "PH29I-TARGET-OPEN-DB-20261023-01",
+        "SecurityReview":  "PH29I-TARGET-OPEN-SEC-20261023-01"
+    },
+    {
+        "File":  "docs/phase-02-9i-native-process-image-fallback.md",
+        "Sha256":  "CEFEF81030F706FD6B6BCF5079842ECBC17DB15C568D61117718A20B32FA8670",
+        "DatabaseReview":  "PH29I-TARGET-OPEN-DB-20261023-01",
+        "SecurityReview":  "PH29I-TARGET-OPEN-SEC-20261023-01"
+    }
+]
