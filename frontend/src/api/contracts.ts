@@ -9,7 +9,21 @@ export type MatchStatus = 'Unknown' | 'Scheduled' | 'Live' | 'Finished' | 'Postp
 export interface Match { id: string; seasonId: string; homeTeam: MatchTeam; awayTeam: MatchTeam; kickoffUtc: string | null; status: MatchStatus; matchday: number | null; homeGoals: number | null; awayGoals: number | null }
 /** UTC date bounds: from inclusive, to exclusive. Competition/status are unsupported. */
 export interface MatchQuery extends Pagination { seasonId?: string; teamId?: string; from?: string; to?: string }
-export interface StandingRow { position: number; team: MatchTeam }
-export interface StandingsSnapshot { id: string; providerKey: string; retrievedAtUtc: string; tableType: string; scope: string }
-/** The API has no played/wins/draws/losses/goals/points fields. */
+export type StandingsAvailability = 'available' | 'partial' | 'unavailable';
+export interface StandingsFormResult { matchId: string; kickoffUtc: string; result: string }
+export interface StandingsRecentForm { availability: StandingsAvailability; reason: string; results: StandingsFormResult[] | null }
+/** New members are optional for older API deployments; null/absence never means zero. */
+export interface StandingRow {
+  position: number; team: MatchTeam;
+  played?: number | null; wins?: number | null; draws?: number | null; losses?: number | null;
+  goalsFor?: number | null; goalsAgainst?: number | null; goalDifference?: number | null; points?: number | null;
+  statisticsAvailability?: StandingsAvailability; recentForm?: StandingsRecentForm;
+}
+export interface StandingsSnapshot {
+  id: string; providerKey: string; retrievedAtUtc: string; tableType: string; scope: string;
+  stage?: string | null; group?: string | null; providerCompetitionId?: string | null;
+  providerSeasonId?: string | null; queryYear?: number | null;
+  pointsAuthority?: string; coverage?: string; freshness?: string; providerUpdatedAtUtc?: string | null;
+}
+/** Provider statistics and source metadata; recent form may explicitly be unavailable. */
 export interface StandingsPage extends Page<StandingRow> { seasonId: string; snapshot: StandingsSnapshot | null }

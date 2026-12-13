@@ -18,10 +18,24 @@ export const demoMatches: Match[] = Array.from({ length: 6 }, (_, index) => ({
   status: index < 2 ? 'Finished' : 'Scheduled', matchday: 10,
   homeGoals: index < 2 ? index + 1 : null, awayGoals: index < 2 ? 1 : null,
 }));
-/** Demo rank only. Never invent standings points or unsupported statistics. */
+/** Fictional standings showcase; never used to fill missing API statistics. */
 export const demoStandings: StandingsPage = {
   seasonId: demoSeasons[0].id,
   snapshot: { id: id(60), providerKey: 'fictional-demo', retrievedAtUtc: `${DEMO_DATE}T12:00:00Z`, tableType: 'DEMO', scope: 'FICTIONAL' },
-  items: demoTeams.slice(0, 4).map((team, index) => ({ position: index + 1, team: { id: team.id, name: team.name } })),
+  items: demoTeams.slice(0, 4).map((team, index) => {
+    const values = [
+      [7, 2, 1, 20, 8, 23], [6, 3, 1, 17, 9, 21],
+      [5, 2, 3, 14, 13, 17], [4, 2, 4, 10, 12, 14],
+    ][index];
+    const [wins, draws, losses, goalsFor, goalsAgainst, points] = values;
+    const form = [['W', 'D', 'W', 'L', 'W'], ['D', 'W', 'W', 'D', 'W'], ['L', 'W', 'D'], ['W', 'L', 'L', 'D', 'L']][index];
+    return { position: index + 1, team: { id: team.id, name: team.name }, played: 10,
+      wins, draws, losses, goalsFor, goalsAgainst, goalDifference: goalsFor - goalsAgainst, points,
+      statisticsAvailability: 'available' as const,
+      recentForm: { availability: 'available' as const, reason: 'fictional_demo', results: form.map((result, matchIndex) => ({
+        matchId: id(200 + index * 5 + matchIndex), kickoffUtc: `2026-10-${String(3 + matchIndex * 4).padStart(2, '0')}T15:00:00Z`, result,
+      })) },
+    };
+  }),
   page: 1, pageSize: 20, hasNextPage: false,
 };
