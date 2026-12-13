@@ -9,6 +9,15 @@ provider-shaped `--standings-context` input are not substitutes for the paired
 versioned artifacts and their capture intervals. `--reconcile` needs no `--live`
 or credentials and initializes no HTTP services.
 
+> **Note 2026-12-13 (clarification):** "versioned" here means the reconciliation
+> artifact with schema version 1 (`standings.v1.json`, `matches.v1.json`;
+> `offline-standings-reconciliation.md`). The tool writes it with
+> `ReconciliationArtifactCodec` (`tools/SportStats.ProviderValidation/MatchValidationRunner.cs:58-59`).
+> It is not the four-state `ObservationArtifactV2` (`provider-observation-v2.md`),
+> which no runner writes today. Neither artifact contains raw provider JSON, so neither
+> can feed the combined writer (`recent-form-priority-5-controlled-capture-plan.md`,
+> gap G1).
+
 This console tool is separate from the API and its startup. It reads provider
 responses in memory, emits sanitized aggregate summaries, and never registers a
 database context or persists raw responses. Normal build and test commands do

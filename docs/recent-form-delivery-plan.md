@@ -242,6 +242,15 @@ uncommitted CompleteStandingsStatistics) with the actual target history only aft
 authorized access. Older documents listing two migrations are historical, not a
 license to apply any range. No database state was inspected here.
 
+> **Note 2026-12-13 (superseded):** the paragraph above describes the state on
+> 2026-10-27. Since then the disposable test target `sportstats_test` has five
+> migrations in its history, up to the certified head
+> `20261210212551_IndexedTextByteBounds`. See the F3 Phase 5 record
+> (`recent-form-f3-index-text-bounds-plan.md`, "Phase 5 record, 2026-12-10") and the
+> P4-2 record (`recent-form-priority-4-runtime-verification-plan.md`). This applies to
+> that test target only; the deployment target in `phase-02-9i-*` remains NO-GO. The
+> text above is kept as written.
+
 Runtime blockers are independently established target identity/classification,
 authorized access, actual baseline/history, effective ownership and grants, and a
 safe disposable verification target. API reads, ingestion writes and migration
@@ -270,6 +279,12 @@ Status 2026-12-13: Priority 4 verified on `sportstats_test` inside rolled-back t
 The exact next coding slice is priority 1 after its small policy decisions. The
 runtime-access blocker need not prevent offline model work, but it prevents claims
 of durable correctness, deployment readiness or feature activation.
+
+> **Note 2026-12-13 (superseded):** the sentence "The exact next coding slice is
+> priority 1" was written on 2026-10-27. Priorities 1-4 are done (see the status line
+> above). The next step is Priority 5, planned in
+> `recent-form-priority-5-controlled-capture-plan.md`. The text above is kept as
+> written.
 
 ## Review and changes in this task
 

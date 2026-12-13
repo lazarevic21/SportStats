@@ -80,6 +80,15 @@ must independently attest endpoint/cluster identity and nonproduction ownership;
 loopback or a cluster identifier alone is insufficient. A new target does not
 change the old target's NO-GO status.
 
+> **Note 2026-12-13 (superseded for Priority 4):** this recommendation was not
+> followed for Priority 4. The user chose the existing `sportstats-pg-test`
+> container and its `sportstats_test` database (decision D1,
+> `postgres-test-app-role-plan.md:99-100,123`). Priority 4 ran there with synthetic
+> data that was never committed (`recent-form-priority-4-runtime-verification-plan.md`
+> §2 and the P4-6 record). For committed data, Priority 5 provisions new databases in
+> that container (`recent-form-priority-5-controlled-capture-plan.md`, D-P5-1 and
+> D-P5-5). The text above is kept as written.
+
 No current harness certifies this schema. The old diagnostic wrapper is
 intentionally disabled. The historical disposable verifier is pinned to the older
 two-migration range and includes down/up execution; neither should be invoked,
