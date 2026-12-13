@@ -581,7 +581,12 @@ Each phase stops for the user's approval. The Tech Lead is the only writer of co
   tables there, though they have no schema `USAGE` or table privileges on it. Revoking `PUBLIC` there would change
   `sportstats_test` and fail the P4-2 contract. **Accepted 2026-12-13 as a known, bounded risk (K6 answer):**
   `sportstats_test` is not changed; `docs/sql/p5-sportstats-test-isolation-contract.sql` proves, read-only, that
-  neither role holds any privilege there beyond the PUBLIC CONNECT and TEMPORARY.
+  neither role holds any privilege there beyond the PUBLIC CONNECT and TEMPORARY. Found in the P5-1 security review
+  and part of the same accepted residual, to be confirmed by the user (P5-1 record, open item O1): PUBLIC also
+  keeps CONNECT on `postgres` and `template1` and the default EXECUTE on functions, including the large-object
+  creators (`lo_creat`, `lo_create`, `lo_from_bytea`), so either role could store large objects in
+  `sportstats_test`, `postgres` or `template1`, and an open session takes a connection slot. The isolation
+  contract proves cluster-wide, at each run, that neither role owns any object anywhere.
 - **R10. The commit probe is single-shot.** The synthetic scope uses the real provider IDs 2021/2502
   (`RecentFormSyntheticScope.cs`), and the writer pins competition 2021 (`CombinedIngestionOperation.cs:150`). Once
   committed, the scope cannot be seeded again in the same database. A rerun means drop and recreate, each with its own
@@ -619,7 +624,7 @@ P5-0 is recorded below. What remains to approve before any further work:
 1. **The open conflicts K1-K6** in the P5-0 record. K1, K2, K3 and K4 must be settled before P5-4. K6 must be settled
    before P5-2. *Answered 2026-12-13: see "P5-0 addendum, 2026-12-13: answers to K1-K8".*
 2. **The go-ahead for P5-1**, exactly as scoped in "P5-1 scope". It is offline: scripts are written and reviewed, and
-   none is run.
+   none is run. *Given 2026-12-13; the result is in "P5-1 record".*
 
 Every later phase needs its own approval.
 
@@ -830,6 +835,9 @@ All values below are UTC instants that the tool supplies. The database clock is 
 | 12 | `p5-trial-database-drop.sql` | Precondition: name is `sportstats_ingest_trial`, not `sportstats_test`, no other sessions. `DROP DATABASE sportstats_ingest_trial`. | `sportstats_test`, connected to `sportstats_test` | Yes | Hard-coded name; fails closed on anything else |
 | 13 | `p5-probe-database-drop.sql` | The same for `sportstats_commit_probe` | as 12 | Yes | as 12 |
 
+*Where the table above and the scripts differ, the scripts and the "P5-1 record" below are authoritative
+(2026-12-13).*
+
 **P5-1 also includes:**
 - a review of all 13 by the database and security specialists, read-only;
 - the static checks from P4-1 G4, plus a check that each DO body has an even number of quotes;
@@ -872,3 +880,138 @@ sections they affect were updated in place, each change marked with the K answer
 - **K7, K8: noted, kept as recorded.**
 - **Probe role.** `sportstats_ingest` on `sportstats_commit_probe`, with the same per-database grants as on the trial
   database. The probe harness (a new fixture plus a test-only CommitUnknown seam) is P5-3 scope. Updated: P5-3 row.
+
+## P5-1 record, 2026-12-13: scripts written and reviewed offline
+
+Nothing was run. No database connection, no provider request, no role, grant, configuration, migration or gate change,
+no production code change. Every script below is run later by the user, in their own terminal, under the P5-2
+approval. Hashes are SHA-256 of the working-tree bytes (LF, no BOM); recompute them immediately before each run.
+
+### Scripts
+
+| # | File (`docs/sql/` unless noted) | Lines | SHA-256 | Connect to | Commits |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `p5-trial-database-create.sql` | 101 | `8d08b24c9018f85db70eb4ec8dc0e31b25b61f95b112167c3c53ac9e9aa75ce2` | `postgres` | Yes |
+| 2 | `p5-probe-database-create.sql` | 101 | `d63920b2e2a167e3f5d3a50b50712cf535f9d815651191d9df487b5780591c06` | `postgres` | Yes |
+| 3 | `p5-migrate-precondition.sql` | 67 | `de1d1a15e225c9f82b3e83bc0800e498882f9adcaaf80e67226f5f67b9c52662` | target | No |
+| 4 | `.local/sql-review/p5/baseline-to-20261210212551.nobom.sql` (ignored) | 769 | `10080f80635bbac93d809c384edc639648356abc7f1f2d1a709e03d560144c6d` | target | Yes (own transactions) |
+| 5 | `p5-database-catalog-contract.sql` | 794 | `65784a97aa3c2c3819f5421d4a0b91d70697c472bb36dbef9d05bb893575286a` | target | No (read-only) |
+| 6 | `p5-football-sport-seed.sql` | 104 | `1fcfeb2d71bad34d51f36adce170d943131bd4965c4bd1e4b2c2bf138fdd129e` | target | Yes |
+| 7 | `p5-roles-create.sql` | 105 | `e123a18d8dcee768f18a27f7754591416672fa74ca18aa089f1291bb801fe9ea` | `postgres` | Yes |
+| 8 | `p5-roles-drop.sql` | 141 | `2a2e58149d04f54e8e4f78936fd7870493b8004ccf1a7a9849eec6105b74a685` | `postgres` | Yes (two transactions) |
+| 9 | `p5-grants-provision.sql` | 287 | `7b5abeaefe1c2344b728a0e6cabbef00dba499fd125b78ac1230b721d34098d3` | target | Yes |
+| 10 | `p5-grants-contract.sql` | 309 | `c9b37b21e66deb10cfe6c5616f1c9ff779aba54e9c9a73e033ea307631e410a1` | target | No (read-only) |
+| 11 | `p5-grants-rollback.sql` | 115 | `b5594ebd895e6dee74d405b204941bd3d815956a9999fa451bb1da1554c838c1` | target | Yes |
+| 12 | `p5-trial-database-drop.sql` | 76 | `306bc5b605a1b48d8bc80189f4791544d562c71a714f4bd683369e99c185d25d` | `postgres` | Yes |
+| 13 | `p5-probe-database-drop.sql` | 76 | `b125c821af730b6572b2c95bff4bac61cb816eefc6dee3feb2bc5e5e693c5320` | `postgres` | Yes |
+| 14 | `p5-sportstats-test-isolation-contract.sql` (new, K6) | 172 | `5a042fce0b8ff71daa06b89f221d3f892b83a62795b87287dca63e220a2f87f2` | `sportstats_test` | No (read-only) |
+
+"target" means `sportstats_ingest_trial` or `sportstats_commit_probe`; each such script refuses every other database.
+The operator is always `sportstats_test` (superuser owner), checked as `current_user = session_user`.
+
+**Migration script (4).** Generated with `dotnet ef migrations script 0 20261210212551_IndexedTextByteBounds`
+(Release, `--no-build`, the no-connection design-time factory). As generated (with BOM):
+`c61d71d9edea712c9bb5e19464e37ac56f1327ca7beaa4d11ab7c376d58469c5`, equal to the F3 pin
+(`recent-form-f3-index-text-bounds-plan.md:204`) and byte-identical to `.local/sql-review/f3/`. The BOM-stripped copy
+(first 3 bytes removed) is the file that is run; its hash is pinned above. `has-pending-model-changes`: "No changes
+have been made to the model since the last migration." The script contains no GRANT, OWNER, ROLE, database name,
+sequence, function, trigger or RLS statement.
+
+**Catalog contract (5)** differs from the F3 contract (`1c61b045...6445`, PASS in F3) only in its header and in
+check 1: the allowlisted database names and `current_user = session_user = sportstats_test` (5 non-comment lines).
+
+### Departures from the "P5-1 scope" table
+
+- Rows 1, 2, 12, 13: the create and drop scripts connect to the maintenance database `postgres`, not to
+  `sportstats_test`, so that no P5 script runs inside `sportstats_test` except the read-only isolation contract.
+  That `postgres` exists is not verified (open item O3).
+- Row 5: the catalog contract is the F3 contract retargeted; database-level checks (marker, owner, PUBLIC, grants)
+  are in the grants contract (10). It must run as `sportstats_test`: the reader has no access to the history.
+- Row 7 and D-P5-2: `sportstats_ingest` has CONNECTION LIMIT 3, not 2. The P5-3 probe needs two writer sessions
+  (publisher and stale contender) plus one fresh read-only session. The reader keeps 2.
+- Row 8: roles-drop needs either both databases dropped or the grants rollback (11) run in each. It now has two
+  transactions: a committed `NOLOGIN` step, then the drop (review finding S-m5).
+- Row 9: the reader gets CONNECT, USAGE and SELECT on `sportstats_ingest_trial` only; nothing on the probe
+  (addendum, "Probe role").
+- New script 14 for the K6 proof, which needs a read-only connection to `sportstats_test` (catalogs are per database).
+
+### Privilege matrix (the exact grants of script 9)
+
+All on both databases unless stated. Both roles: `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS
+NOINHERIT PASSWORD NULL`, no memberships, no ownership, no default privileges, no grant option.
+
+| Object | `sportstats_ingest` | Reason (code) | `sportstats_trial_reader` (trial only) | Reason (code) |
+| --- | --- | --- | --- | --- |
+| database | CONNECT | login for every step | CONNECT | P5-7 |
+| schemas `platform`, `football` | USAGE | name resolution | USAGE | as left |
+| `platform.sports` | SELECT | sport lookup `EfInitialImportStore.cs:24`; discovery `FootballResolutionDiscovery.cs:16` | SELECT | reader join `EfRecentFormReader.cs:42-96` |
+| `platform.competitions` | SELECT, INSERT | discovery `:17`; insert `CompetitionPersistenceSession.cs:21`; compare `EfInitialImportStore.cs:130` | SELECT | reader join |
+| `platform.competition_external_ids` | SELECT, INSERT | discovery `:27`; insert `CompetitionPersistenceSession.cs:22` | SELECT | CommitUnknown mapping lookup (G5) |
+| `platform.seasons` | SELECT, INSERT | discovery `:19`; insert `SeasonPersistenceSession.cs:20`; combined session reads the season | SELECT | reader join |
+| `platform.season_external_ids` | SELECT, INSERT | discovery `:29`; insert `SeasonPersistenceSession.cs:21` | SELECT | G5 lookup |
+| `football.teams` | SELECT, INSERT | discovery `:21`; insert `TeamPersistenceSession.cs:27` | none | not read by `ReadCoreAsync` |
+| `football.season_teams` | SELECT, INSERT | discovery `:22`; insert `TeamPersistenceSession.cs:29` | SELECT | P5-7 counts, G5 |
+| `football.team_external_ids` | SELECT, INSERT | discovery `:31`; insert `TeamPersistenceSession.cs:28` | SELECT | G5 lookup |
+| `football.matches` | SELECT, INSERT | discovery `:24`; insert `MatchPersistenceSession.cs:26` | none | not read by `ReadCoreAsync` |
+| `football.match_external_ids` | SELECT, INSERT | discovery `:33`; insert `MatchPersistenceSession.cs:27` | SELECT | G5 lookup |
+| `football.standing_snapshots` | SELECT, INSERT | insert `EfCombinedIngestionSession.cs:161` | SELECT | reader |
+| `football.standing_rows` | SELECT, INSERT | insert `:162` | SELECT | reader |
+| `football.ingestion_batches` | SELECT, INSERT | insert `:155`; reads | SELECT | reader |
+| `football.match_versions` | SELECT, INSERT | insert `:156`; reads | SELECT | reader |
+| `football.coverage_checkpoints` | SELECT, INSERT; UPDATE (`InvalidatedAtUtc`, `InvalidationReason`, `SuccessorId`) | insert `:164`; `ExecuteUpdate` `:193-195` | SELECT | reader |
+| `football.checkpoint_matches` | SELECT, INSERT | insert `:165` | SELECT | reader |
+| `football.season_ingestion_state` | SELECT, INSERT; UPDATE (`Generation`, `CurrentCheckpointId`, `ManifestBaselineId`) | INSERT by the tool (G4); `FOR UPDATE` `:47` (needs UPDATE on at least one column); `Advance` `CanonicalPersistence.cs:69-71` via `EfCombinedIngestionSession.cs:197`; `Generation` concurrency token in WHERE only | SELECT | reader |
+| `platform."__EFMigrationsHistory"` | none | not used at run time | none | |
+
+Not granted to either role: table-level UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN; TEMPORARY or CREATE
+on the database; CREATE on any schema; sequence or function privileges (the schema has no sequences or functions: all
+keys are client-generated); UPDATE on `match_versions`, `ingestion_batches`, `checkpoint_matches` (immutable). Foreign
+key checks run as the table owner and need no grant; `pg_advisory_xact_lock` and `set_config` need none
+(`PostgreSqlAdvisoryLockAcquirer.cs`). Explicit entries: trial 60 (ingest 42, reader 18), probe 42.
+
+### Review (read-only, database-engineer and security-engineer roles), findings and fixes
+
+| ID | Severity | Where | Finding | Fix |
+| --- | --- | --- | --- | --- |
+| S-M1 | major | isolation contract row 7; R9 | Large objects: PUBLIC EXECUTE on `lo_creat`/`lo_create`/`lo_from_bytea` lets either role store data in `sportstats_test`, `postgres`, `template1`; the contract did not check LO ownership or other databases | Row 7 checks `pg_largeobject_metadata.lomowner`; new row 10 checks `pg_shdepend` cluster-wide (no owned object anywhere; ACL entries only in the two P5 databases); R9 and the header state the residual; open item O1 |
+| S-m1 | minor | isolation and grants contracts, provision postcondition | Only `platform`, `football`, `public` were checked | Relations and sequences: every non-system schema. Functions: effective EXECUTE in `platform`/`football`; elsewhere explicit grants only (see D-m2) |
+| S-m2 | minor | grants (trial DB) | The same LO functions let the reader write large objects in the trial DB | Not changed: revoking PUBLIC EXECUTE on `pg_catalog` functions is a further change; grants contract check 14 detects any owned LO. Open item O1 |
+| S-m3 | minor | `p5-roles-create.sql:14-20` | "PASSWORD NULL means no login" holds only under password-based client authentication | Header reworded; R11 and open item O2 |
+| S-m4 | minor | contracts | A wrong target gives FAIL rows, not an abort; the catalog contract did not check the user | Catalog check 1 now requires `sportstats_test` as `current_user` and `session_user`. FAIL rows are the established contract pattern; kept |
+| S-m5 / D-n5 | minor / nit | `p5-roles-drop.sql` | A login between the session check and `DROP ROLE` is not blocked | Transaction A (dependency checks, `NOLOGIN`, commit), then transaction B (no sessions, no dependencies, drop) |
+| S-n1 | nit | grants and isolation contracts | Rows could pass vacuously if a role is missing | Every role-based row now also requires both roles to exist |
+| S-n2 / D-n3 | nit | create scripts | If the marker/REVOKE transaction fails after `CREATE DATABASE`, an unmarked database with PUBLIC CONNECT remains and the drop scripts refuse it | Not changed; open item O4. Ordering: roles are created only after both databases are created and marked (P5-2 order) |
+| S-n3 | nit | migrate precondition | No `SET search_path`; gap between precondition and migration | No change: SET is omitted on purpose (the migration must see default settings; names are qualified), and the two files run in one psql session through one pipe |
+| D-m1 | minor | plan "P5-1 scope" table | Table and scripts disagreed in 5 places | "Departures" above; note under the table |
+| D-m2 | minor | function checks | PUBLIC has EXECUTE on functions by default, so any function in `public` would fail the check without a P5 grant | Effective EXECUTE checked only in `platform`/`football`; elsewhere explicit grants (row 6 / check 12) |
+| D-n4 | nit | drop scripts | `pg_stat_activity` lists autovacuum workers | Guard counts `backend_type = 'client backend'` only; `DROP DATABASE` stops autovacuum itself |
+| D-n6 | nit | catalog contract header | Derivation note was inexact | Corrected; the PG17 notes from F3 are kept |
+
+Verified by both reviewers, not changed: syntax of every DO body; transaction boundaries; `aclexplode`, MAINTAIN
+(PG17), `has_column_privilege` overload, `regclass` rendering under `search_path = pg_catalog`, `pg_shdepend` types,
+`datlocale`; grants sufficient for every EF statement (no RETURNING, no sequences, no ON CONFLICT, no other UPDATE);
+counts 60/42 and 18 relations; rollback's table-level REVOKE removes column grants; no credentials anywhere.
+Reviewer note, not SQL: `EfInitialImportStore.cs:195` still pins `sportstats_test`/`sportstats_app` until the K2
+overload exists (P5-4); the G5 lookup code must be checked against the reader matrix when it is written.
+
+### Static checks and tests
+
+- All 14 files: ASCII, LF, no BOM, newline at end, even number of quotes on every DO line, IF/END IF balanced, no
+  password, hash, host, port, connection string, user name or home path.
+- No offline test pattern exists for `docs/sql` scripts (the only SQL used by a test is
+  `phase-02-9g-external-identity-uniqueness.sql`, in a live test), so none was added.
+- `dotnet build SportStats.slnx -c Release`: 0 warnings, 0 errors. `dotnet test SportStats.slnx -c Release --filter
+  "Category!=PostgreSQLLive"` with `SPORTSTATS_RUN_POSTGRES_TESTS` and `SPORTSTATS_TEST_CONNECTION_STRING` unset:
+  unit 1819/1819, integration 355/355 passed, 0 failed, 0 skipped.
+
+### Open items for the P5-2 approval
+
+- **O1.** Accept the large-object and `postgres`/`template1` residual (R9) as part of K6, or not. Not accepting it
+  means revoking PUBLIC EXECUTE on the LO functions, which on `sportstats_test`, `postgres` or `template1` is a
+  change K6 forbids.
+- **O2.** The user confirms, in their own terminal, that the client-authentication method for the new roles requires
+  a password (R11). Tech Lead does not read it.
+- **O3.** That the `postgres` maintenance database exists is unverified; if it does not, scripts 1, 2, 7, 8, 12, 13
+  refuse to run and nothing changes.
+- **O4.** Recovery from a half-created database (unmarked, PUBLIC still has CONNECT) has no script; it would need its
+  own reviewed step and approval.
