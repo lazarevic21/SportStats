@@ -190,6 +190,7 @@ public sealed partial class PostgreSqlTestDatabaseFixture
         private bool seasonMode;
         private bool teamMode;
         private bool matchMode;
+        private bool recentFormMode;
         private CancellationTokenSource? seasonCancellation;
         public bool EarlierInsertObserved { get; private set; }
         public HashSet<Guid> InsertedCompetitionIds { get; } = [];
@@ -207,7 +208,10 @@ public sealed partial class PostgreSqlTestDatabaseFixture
         { ActivateSeason(connection, transaction, verification); teamMode = true; }
         public void ActivateMatch(DbConnection connection, DbTransaction transaction, Func<Task> verification)
         { ActivateTeam(connection, transaction, verification); matchMode = true; }
-        public void Deactivate() { ownedConnection = null; ownedTransaction = null; verify = null; observing = false; inject = false; seasonMode = false; teamMode = false; matchMode = false; seasonCancellation = null; }
+        // P4: the transaction is the real EfCombinedIngestionSession's own; writes stay limited to the approved list.
+        public void ActivateRecentForm(DbConnection connection, DbTransaction transaction, Func<Task> verification)
+        { ActivateMatch(connection, transaction, verification); recentFormMode = true; }
+        public void Deactivate() { ownedConnection = null; ownedTransaction = null; verify = null; observing = false; inject = false; seasonMode = false; teamMode = false; matchMode = false; recentFormMode = false; seasonCancellation = null; }
         public void ObserveResolution(bool failure)
         { observing = true; inject = failure; EarlierInsertObserved = false; InsertedCompetitionIds.Clear(); }
         public void ObserveSeasonResolution(bool failure, CancellationTokenSource? cancellation = null)
@@ -225,7 +229,8 @@ public sealed partial class PostgreSqlTestDatabaseFixture
             var sql = command.CommandText.TrimStart();
             if (sql.StartsWith("SELECT", StringComparison.OrdinalIgnoreCase) || sql.StartsWith("SAVEPOINT", StringComparison.OrdinalIgnoreCase) ||
                 sql.StartsWith("ROLLBACK TO", StringComparison.OrdinalIgnoreCase) || sql.StartsWith("RELEASE SAVEPOINT", StringComparison.OrdinalIgnoreCase)) return;
-            if (!IsApprovedScenarioInsert(command.CommandText, seasonMode, teamMode, matchMode) ||
+            if (!(IsApprovedScenarioInsert(command.CommandText, seasonMode, teamMode, matchMode) ||
+                    recentFormMode && IsApprovedRecentFormWrite(command.CommandText)) ||
                 ownedTransaction is null || !ReferenceEquals(command.Transaction, ownedTransaction) ||
                 !ReferenceEquals(command.Connection, ownedConnection) || ownedTransaction.IsolationLevel != IsolationLevel.ReadCommitted || verify is null)
                 throw new InvalidOperationException("Fixture writes require the verified owned ReadCommitted transaction and approved tables.");
@@ -331,5 +336,17 @@ public sealed partial class PostgreSqlTestDatabaseFixture
                 sql.StartsWith("INSERT INTO football." + table + " ", StringComparison.OrdinalIgnoreCase))) ||
             (matchMode && new[] { "matches", "match_external_ids" }.Any(table =>
                 sql.StartsWith("INSERT INTO football." + table + " ", StringComparison.OrdinalIgnoreCase)));
+    }
+
+    // P4 (D-P4-2): inserts into the canonical and standings tables, plus the writer's two column-level updates
+    // (state pointer/generation, checkpoint lifecycle). Never other updates, deletes, truncates or DDL.
+    internal static bool IsApprovedRecentFormWrite(string commandText)
+    {
+        var sql = commandText.Replace("\"", "", StringComparison.Ordinal).TrimStart();
+        return new[] { "season_ingestion_state", "ingestion_batches", "match_versions", "coverage_checkpoints",
+                "checkpoint_matches", "standing_snapshots", "standing_rows" }
+                .Any(table => sql.StartsWith("INSERT INTO football." + table + " ", StringComparison.OrdinalIgnoreCase))
+            || new[] { "season_ingestion_state", "coverage_checkpoints" }
+                .Any(table => sql.StartsWith("UPDATE football." + table + " ", StringComparison.OrdinalIgnoreCase));
     }
 }
