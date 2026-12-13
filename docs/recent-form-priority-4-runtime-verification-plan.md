@@ -1,7 +1,7 @@
 # Recent Form Priority 4: runtime verification plan
 
 Date: 2026-12-11. Worktree `.local/complete-standings`, branch `phase/complete-standings`.
-Status: **approved 2026-12-11 with all recommended options; P4-1 scripts reviewed offline; P4-2 grants applied 2026-12-13 and contract PASS (14/14).** The only database change so far is the P4-2 grants. No code has changed, and no further change is
+Status: **approved 2026-12-11 with all recommended options; P4-1 scripts reviewed offline; P4-2 grants applied 2026-12-13 and contract PASS (14/14); P4-3 harness written 2026-12-13, offline green, live run (P4-4) pending.** The only database change so far is the P4-2 grants. No production code has changed, and no further change is
 authorized by this document.
 
 Inputs:
@@ -385,3 +385,70 @@ Approved by the user on 2026-12-13 ("go ahead with P4-2").
 
 **Next:** P4-3, the test harness and scenarios, built and tested offline. No database
 access is needed for that phase.
+
+## P4-3 record, 2026-12-13: harness and scenarios (offline)
+
+**Files (tests only; `git diff -- src` is empty):**
+- `tests/SportStats.IntegrationTests/RecentFormSyntheticScope.cs`: the synthetic PL 2026 scope (20 teams, 380
+  fixtures, mappings), built around the existing football Sport row. Identifiers carry a per-run random tag.
+  Finished fixtures are chosen so teams have 0, 1, 2, exactly 5 and more than 5 eligible results, with all three
+  outcomes. Eight results share one kickoff and have adversarial UUIDs; one result kicks off exactly at the cutoff.
+- `tests/SportStats.IntegrationTests/RecentFormPostgreSqlScenarios.cs`: the fixture partial with
+  `CommitProbeSession`, the fault points, the second-session checks, the constraint/privilege probes and the
+  reader checks.
+- `tests/SportStats.IntegrationTests/RecentFormPostgreSqlTests.cs`: 10 live facts plus one live theory with 8 rows,
+  so 18 live cases in the "Rollback-only PostgreSQL" collection, `Category=PostgreSQLLive`. Also 19 offline guard
+  cases for the new write allow-list.
+- `tests/SportStats.IntegrationTests/RecentFormSyntheticScopeTests.cs`: 5 offline tests. They prove the test data,
+  without a database: the real `CombinedIngestionOperation` publishes it, the adverse replacement gives
+  InvalidationOnly, stale input gives StaleGeneration, and the calculator sees the intended shapes.
+- `tests/SportStats.IntegrationTests/CompetitionPostgreSqlScenarios.cs`: the scenario interceptor gains a
+  recent-form mode and `IsApprovedRecentFormWrite`. It allows inserts into the 5 canonical tables and the 2 standings
+  tables, plus `UPDATE` of `season_ingestion_state` and `coverage_checkpoints` only, on the verified owned
+  transaction. The existing modes are unchanged.
+
+**Deviations from sections 6-7, forced by the code (no production change was allowed):**
+1. **Seeding runs inside the session's transaction.** `EfCombinedIngestionSession.BeginAsync` refuses a context
+   with a current transaction, and a connection holds one transaction. So the fixture cannot own the transaction.
+   The decorator calls the real `BeginAsync`, then seeds in that same transaction. The guard, the identity
+   re-verification on every write, and `NeverCommitInterceptor` all stay in force.
+2. **The decorator changes three things, not only the commit step:** the seed after BEGIN, the fault hooks after
+   the named steps (already planned), and the commit step. Every other member forwards unchanged. After a probed
+   "commit" the operation skips rollback, so the decorator's disposal rolls back. It never calls the real commit.
+3. **The second session cannot see the generation-zero state,** because the seed itself is never committed. It
+   therefore checks that it sees *nothing* of the scope, at the commit point, at each fault point, and after
+   rollback.
+4. **Fencing:** session B blocks on the advisory coordination lock that A holds, which is the first lock
+   `LockStateAsync` takes. Blocking is observed through `pg_blocking_pids`. After A rolls back, B continues and
+   finds no scope (`ingestion_state_missing`), not "the unchanged baseline", for the reason in item 3.
+5. **"Two runs in one transaction" is impossible with the real session:** each `ExecuteAsync` begins its own
+   transaction, and a session locks one scope per transaction. Instead, a prior generation-1 publication is built
+   by the real operation against an in-memory read set (`StageCaptureSession`). It is persisted in the test
+   transaction with the real `StageRows` seam and `state.Advance`. On top of that, real SQL is checked for:
+   StaleGeneration (baseline 0 against stored generation 1), AlreadyApplied (same key and fingerprint),
+   idempotency_conflict, and invalidation-only (order 6).
+6. **Constraint probes** copy a valid row through `jsonb_populate_record` with the named fields changed. Each probe
+   runs in its own savepoint and asserts a SQLSTATE. Because PostgreSQL checks CHECK constraints before unique
+   indexes, and unique indexes before FKs, each probe changes enough to reach the intended constraint. Deleting a
+   referenced row fails with `42501` (no DELETE grant) before any FK check, so it is listed with the absence checks.
+7. **Order 7, 379 members:** this state is built from a published checkpoint by copying a successor batch,
+   checkpoint and 379 memberships, then moving the state pointer with the granted columns. The same copy with 380
+   members is the control and must be accepted.
+
+**Offline verification (Release, both DB variables unset):** build 0 warnings and 0 errors. Unit tests 1819 passed.
+Integration tests 355 passed, 95 skipped (84 existing plus 11 new live entries; the theory skips as one entry). The
+24 new offline tests pass.
+
+**Not verified until P4-4:** all live behaviour. In particular:
+- the SQLSTATE each probe actually reaches
+- the exception type of the lock timeout
+- the EXPLAIN capture
+- run time
+
+**Still unverified under D-P4-1 (a), unchanged:** visibility after a real COMMIT, stale rejection after another
+session's committed publish, a lost response after a real COMMIT, and `CommitUnknown` recovery.
+
+**P4-4 (operator):** in your own terminal, with the opt-in and the `sportstats_app` connection string set as for
+R5/R6, run `dotnet test SportStats.slnx -c Release --filter "Category=PostgreSQLLive"`. Expected: **102 run**
+(84 existing + 18 new), all passing. Share only the counts, the failing test names and their FailedChecks lines.
+Those lines contain check names only, no data.
