@@ -1,0 +1,830 @@
+# Recent Form Priority 5: controlled live capture and manual ingestion plan
+
+Date: 2026-12-13. Worktree `.local/complete-standings`, branch `phase/complete-standings`, HEAD `a764976`.
+Status: **P5-0 decisions recorded 2026-12-13 (see "P5-0 record" at the end): D-P5-1..8 all (a), D-P5-4 trial values
+accepted, provisional flag (a). P5-1 is defined but not started; it needs the user's separate go-ahead.** This document
+authorizes nothing by itself. Every phase below
+stops for the user's approval. No code, script, role, grant, database or gate has changed while writing it.
+
+Inputs:
+- `docs/recent-form-delivery-plan.md` (Priority 0 policy table; Priority 5 and 6 rows; "Transaction, corrections and
+  source ordering"; "Query and public gate")
+- `docs/recent-form-priority-4-runtime-verification-plan.md` (D-P4-1..4, P4-6 record)
+- `docs/recent-form-priority-4a-runtime-readiness.md`
+- `docs/postgres-test-app-role-plan.md` (R1-R6)
+- `docs/provider-validation.md`, `docs/football-data-client.md`, `docs/api-validation.md`, `docs/phase-01-summary.md`
+- `docs/recent-form-priority-2-writer.md`, `docs/recent-form-priority-3-reader.md`
+- `docs/phase-02-9g-initial-import.md` (the create-only bootstrap tool)
+
+## Credential rule (binding for every phase)
+
+- Every credential is set **only by the user, in the user's own terminal session**. That includes database passwords
+  (owner, ingestion role, reader role) and `FootballData__ApiToken`.
+- Passwords are set with psql's `\password <role>`, never with `ALTER ROLE ... PASSWORD '...'`. That form can reach
+  shell history and server logs.
+- The Tech Lead and subagents never ask for, generate, print, store or commit a credential or a connection string.
+  No connection string appears in a command, a file, a script, a commit or a report.
+- A command that needs a credential is run by the user. Only counts, outcome codes, check names and hashes are shared
+  back.
+- `sportstats_app` had its password changed by the user before this plan was written (confirmed 2026-12-13).
+
+## 1. Goal
+
+Do **one** controlled live capture of Premier League 2026/27 (provider competition 2021, season 2502, query year
+2026) and **one** manual ingestion that really commits. The target is a non-production PostgreSQL database that is
+not `sportstats_test`. Then show, read-only and from a fresh session, that:
+- the commit is durable and complete: one batch, generation 1, a current checkpoint, 20 participants and 380 fixtures
+- standings reconcile
+- provenance is recorded
+- the reader returns what the calculator computes
+
+Public Recent Form stays `unavailable` / `match_coverage_unverified`.
+
+**Not in scope:**
+- opening any public gate: `EfCombinedIngestionWriter.ApplyAsync`, `EfRecentFormReader.ReadAsync`,
+  `EfInitialImportStore.ApplyAsync`, DI registrations, API endpoints
+- public Recent Form activation, polling, scheduling or any second capture (Priority 6)
+- corrections, freshness expiry handling, outage handling, cache (Priority 6)
+- production targets, production roles, deployment
+- the P4-C performance matrix (still deferred under D-P4-4)
+- any change to `sportstats_test`, `sportstats_app`, the live-test fixtures or the `NeverCommitInterceptor`
+- untrusted artifact admission (stays disabled)
+
+## 2. What is already settled
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| Priorities 1-3 (model, disabled writer, disabled reader) | Done, offline | Priority 1-3 docs |
+| Priority 4 runtime verification | Done within D-P4-1 (a), never committed: 102/102 live | P4 plan, P4-4 and P4-6 records |
+| Migration head | `20261210212551_IndexedTextByteBounds`, 5 history rows on `sportstats_test` | P4-2 record; F3 plan |
+| Full baseline script to head | `baseline-to-20261210212551.sql`, SHA-256 `c61d71d9edea712c9bb5e19464e37ac56f1327ca7beaa4d11ab7c376d58469c5` (generated with BOM) | `recent-form-f3-index-text-bounds-plan.md:201-204` |
+| Test access | `sportstats_app` with P4-2 grants; password changed by the user on 2026-12-13 | P4-2 record; this plan |
+| Offline baseline today | Release build 0 warnings / 0 errors; unit 1819 passed; integration (`Category!=PostgreSQLLive`) 355 passed; 0 failed | Run 2026-12-13 for this plan, both DB variables unset |
+
+**Still unverified (P4-6):**
+- visibility after a real COMMIT
+- stale rejection after another session's committed publication
+- `CommitUnknown` recovery after a lost COMMIT response
+- durable state across connections and restarts
+
+There is no cache.
+
+## 3. Facts from the code that shape the design
+
+All paths are relative to the worktree. Every line was checked by the Tech Lead.
+
+### F1. Entry points that can commit
+
+- **The public combined writer always throws.** `EfCombinedIngestionWriter.ApplySafetyVerified => false`
+  (`src/SportStats.Infrastructure/Persistence/CombinedIngestion/EfCombinedIngestionWriter.cs:8`). `ApplyAsync` throws
+  (`:14`).
+- **The only real commit path is internal:**
+  - `CombinedIngestionOperation` is `internal static` (`CombinedIngestionOperation.cs:13`). Its signature is
+    `ExecuteAsync(ICombinedIngestionSession, CombinedIngestionRequest, CombinedIngestionApprovedEvidence?, ...)`
+    (`:18-20`).
+  - It runs with `EfCombinedIngestionSession`, which is `internal sealed` (`EfCombinedIngestionSession.cs:15`). That
+    session begins a ReadCommitted transaction (`:27`), takes the football advisory lock and then the state row
+    `FOR UPDATE` (`:37-47`), and commits in `CommitAsync` (`:205-208`). It has **no target or role guard of its own**.
+- **Approved evidence is required.** If it is null, the operation returns `Rejected` with
+  `source_authority_unavailable` (`CombinedIngestionOperation.cs:29`). `CombinedIngestionApprovedEvidence` is internal
+  and has **no production producer** (`CombinedIngestionSession.cs:16-20`).
+- **The request carries raw JSON.** `CombinedIngestionRequest(StateId, BatchId, IdempotencyKey, BaselineGeneration,
+  MatchesJson, MatchCapture, StandingsJson, StandingsCapture)` is public
+  (`src/SportStats.Application/Football/Ingestion/CombinedIngestionContracts.cs:4-6`). It takes **raw** provider JSON,
+  bounded and sanitized inside the operation.
+- **`InternalsVisibleTo` exists for three assemblies, not one:** `SportStats.UnitTests`, `SportStats.IntegrationTests`
+  and `SportStats.InitialImport.Verification` (`src/SportStats.Infrastructure/Properties/AssemblyInfo.cs:3-5`). There
+  is no csproj alternative.
+- **What an operator tool would need.** A new tool (for example `tools/SportStats.ControlledIngestion`) reaches these
+  types only with a new line `[assembly: InternalsVisibleTo("SportStats.ControlledIngestion")]` in that
+  `AssemblyInfo.cs`. That file compiles into the production Infrastructure assembly, so **this is a production-code
+  change**. It is small and grants visibility only. It changes no behaviour and opens no gate.
+- **The P4 tests never called the real commit.** `CommitProbeSession.CommitAsync` never calls the inner commit, and
+  `DisposeAsync` rolls back (`tests/SportStats.IntegrationTests/RecentFormPostgreSqlScenarios.cs:706-726`). So the real
+  `CommitAsync` has **never** run on PostgreSQL.
+
+### F2. What the capture path produces today
+
+| Component | Assembly / visibility | Input -> output |
+| --- | --- | --- |
+| `FootballDataClient` | Infrastructure, public | competition code (+ season) -> `FootballDataResponse` (raw JSON + metadata) |
+| `FootballDataStandingsNormalizer` | Infrastructure, public | JSON, query year, retrieval time -> `NormalizedStandings` |
+| `SourcePreservingMatchProjection` | Application, public static | JSON, `SourceCaptureMetadata` -> `SourcePreservingMatches` |
+| `CoverageValidator` | Application, public static | `CoverageRequest` -> `CoverageValidation` |
+| `ObservationArtifactV2Codec` | ProviderValidation tool | untrusted, no canonical IDs; used only by tests |
+| `ProviderValidation --standings` / `--matches` | tool | one request each; mutually exclusive in one run |
+| `--artifact-output` | tool | writes the **v1** `ReconciliationArtifactCodec`, not V2 (`tools/SportStats.ProviderValidation/MatchValidationRunner.cs:58-59`). No raw payload. |
+
+**There is no in-process path today from capture to a committed ingestion.** Gaps:
+- **G1. Raw JSON is not kept.** The combined request needs raw JSON, but the tool's artifacts discard it by design. So
+  an artifact can never feed the writer. Capture and ingestion must happen in one process, with the JSON held in
+  memory only.
+- **G2. No `CoverageRequest` builder.** Nothing builds the coverage request from the capture plus the database
+  mappings: manifest, snapshot, 380 observations with canonical IDs, provenance with every `*Verified` flag, and
+  freshness.
+- **G3. No `CombinedIngestionApprovedEvidence` producer.** It needs a policy version, manifest version, cutoff meaning
+  `observation-as-of` (`EfRecentFormReader.cs:11`), an expiry, and the exact canonical version
+  `state:{id:N}:generation:{n+1}` (`CombinedIngestionOperation.cs:15,160`).
+- **G4. No production code creates the `season_ingestion_state` row.** Only tests construct one
+  (`tests/SportStats.IntegrationTests/RecentFormSyntheticScopeTests.cs:40`). Without it the operation rejects with
+  `ingestion_state_missing` (`CombinedIngestionOperation.cs:60`).
+- **G5. No read-only recovery lookup.** `FindBatchAsync` requires the write locks (`EfCombinedIngestionSession.cs:50-54`).
+  So recovery after `CommitUnknown` needs a separate plain `SELECT` by `(StateId, IdempotencyKey)`.
+- **G6. Untrusted admission stays disabled.** `AdmissionEnabled => false`
+  (`tools/SportStats.ProviderValidation/EvidenceAdmission.cs:63`); `AuthorizesPublicRecentForm => false`
+  (`src/SportStats.Application/Football/CanonicalCoverage/CoverageContracts.cs:64`). The delivery plan keeps it
+  disabled (`recent-form-delivery-plan.md:25-26,36-38`).
+
+### F3. Canonical identities on an empty target
+
+- **The combined writer cannot create identities.** It needs exactly 20 participants, 380 match mappings and the season
+  mapping. Otherwise it rejects with `canonical_mappings_incomplete_or_conflicting` (`CombinedIngestionOperation.cs:207-213`).
+- **The create-only bootstrap is InitialImport** (`docs/phase-02-9g-initial-import.md`).
+  - `EfInitialImportStore` creates competition, season, teams, memberships, matches and their external mappings, in
+    that order, insert-only.
+  - It needs exactly one existing `football` sport row (`src/SportStats.Infrastructure/Persistence/InitialImport/EfInitialImportStore.cs:24-25`).
+  - It plans with the existing identity resolution. The rule "never guess from names" is in
+    `IdentityResolutionContracts.cs:102-103`, and "no ID is synthesized" in `CoverageContracts.cs:25`.
+- **InitialImport has its own closed gate**, a third one: `ApplySafetyVerified => false` (`EfInitialImportStore.cs:19`).
+  `ApplyAsync` throws (`:54`), and the CLI hard-codes apply off (`tools/SportStats.InitialImport/Program.cs:12,18`). An
+  internal seam `ApplyForSafetyVerificationAsync` exists (`:59`).
+- **Its target is pinned to the test database, in production code.** `VerifyTargetAsync` requires database
+  `sportstats_test`, user `sportstats_app`, no pooling and no enlist (`EfInitialImportStore.cs:195`), and checks the
+  same on the server (`:207-212`). The CLI has the same pin
+  (`tools/SportStats.InitialImport/ImportDatabaseConfiguration.cs:13`). **On any other database the bootstrap cannot
+  run without a production-code change.**
+- **Its status allowlist is stricter than the combined writer's.** It accepts only `TIMED` with both scores null, or
+  `FINISHED` with both scores, and `score.duration` must be `REGULAR` for every match
+  (`src/SportStats.Application/Football/InitialImport/InitialImportValidator.cs:40-49`). Any SCHEDULED, POSTPONED,
+  SUSPENDED, CANCELLED, IN_PLAY or PAUSED fixture fails the whole bootstrap.
+- **It fetches without a season parameter.** InitialImport makes 3 requests (competition, teams, matches), spaced 7 s
+  apart (`InitialImportFetcher.cs:15-24`). That is the provider's current season.
+- **Route.** InitialImport bootstrap first (identities and mappings), then the state row (G4), then the combined
+  writer. The delivery plan keeps InitialImport create-only and forbids turning it into a synchronization writer
+  (`recent-form-delivery-plan.md:146-148`).
+
+### F4. Provider requests
+
+- **Endpoints.** `GET /v4/competitions/PL/standings?season=2026` and `GET /v4/competitions/PL/matches?season=2026`
+  (`src/SportStats.Infrastructure/FootballData/FootballDataClient.cs:47,56`). InitialImport adds `GET /v4/competitions/PL`,
+  `/teams` and `/matches` with no season.
+- **Header and URL.** `X-Auth-Token`, set per request. The origin is fixed. Factory logging is removed and headers are
+  redacted (`football-data-client.md:28-31`).
+- **Failures.** There is one attempt per call. `429` maps to `RateLimited` and keeps `Retry-After`. Nothing sleeps or
+  retries (`football-data-client.md:33-41`). The timeout defaults to 30 s.
+- **Spacing.** 7 s is the tools' local default and minimum (`tools/SportStats.ProviderValidation/ValidationOptions.cs:4,49`;
+  `InitialImportFetcher.cs:24`). **It is not a provider limit.**
+- **The free-plan rate limit is UNVERIFIED in this repository.** "Exact request quotas, rate-limit headers, throttling
+  behavior, and error response contracts were also not validated" (`api-validation.md:77`; also `phase-01-summary.md:21`).
+- **Request count.** One full run needs **5 requests**: 3 for InitialImport, plus 2 for the combined capture (standings
+  and matches with `season=2026`). A dry run plus the committed run is 10 requests in two separate windows.
+
+### F5. Mid-season reality on capture day
+
+The last recorded observation was 380 fixtures: 80 FINISHED and 300 TIMED (`api-validation.md:21-23`). It is from
+October. The mix in December is unknown. How each case is treated today:
+
+| Case | InitialImport bootstrap | Projection / `ValidateSource` | CoverageValidator |
+| --- | --- | --- | --- |
+| FINISHED with scores, REGULAR | accepted | accepted | counted, if kickoff <= cutoff |
+| TIMED, null scores | accepted | accepted | excluded from results, allowed |
+| SCHEDULED (no time yet) | **blocks** | accepted | allowed |
+| POSTPONED, null scores | **blocks** | accepted | allowed |
+| SUSPENDED / CANCELLED, null scores | **blocks** | accepted | allowed |
+| IN_PLAY / PAUSED with live scores | **blocks** | accepted | **blocks**: `unfinished_fields_conflict` (`CoverageValidator.cs:119-123`) |
+| AWARDED or unknown status | **blocks** | **blocks**: Unsupported (`SourcePreservingMatchProjection.cs:114,121`; `CombinedIngestionOperation.cs:164-172`) | **blocks**: `status_unverified` (`CoverageValidator.cs:116-117`) |
+| `group` key missing (not explicit null) | n/a | **blocks** (`CombinedIngestionOperation.cs:168`) | n/a |
+| duration other than REGULAR | **blocks** | FINISHED: blocks | `finished_fields_conflict` |
+| Rescheduled fixture (new kickoff, same ID) | accepted if TIMED and within season dates | accepted | allowed |
+| Point deduction | n/a | n/a | points are **not compared**; only P/W/D/L/GF/GA/GD reconcile (`CoverageValidator.cs:141-143`; `CoverageContracts.cs:40-41`). `PointsAuthority` stays `unverified` (`StandingsContracts.cs:35`). |
+| Standings that include a live match | n/a | n/a | P/W/D/L will not reconcile, so it blocks |
+
+This table describes the code **today**. D-P5-8 changes the policy for SCHEDULED, POSTPONED, SUSPENDED and CANCELLED;
+see section 4a.
+
+Three more facts:
+- **The canonical status merges SCHEDULED and TIMED.** Both map to `FootballMatchStatus.Scheduled`, in the writer
+  (`CombinedIngestionOperation.cs:293-296`) and in the domain enum (`src/SportStats.Domain/Football/FootballMatchStatus.cs:3`).
+  Neither `matches` nor `match_versions` stores the provider token. `match_versions.Status` is an integer enum
+  (`CanonicalPersistenceConfiguration.cs:65`).
+- **The batch evidence does keep the token.** The stored `MatchObservation` is the serialized source-preserving
+  projection (`CombinedIngestionCapture.cs:44`), and the projection keeps `SCHEDULED` and `TIMED` as distinct values
+  (`SourcePreservingMatchProjection.cs:114`).
+- **A missing `utcDate` already fails closed.** The bootstrap normalizer throws on a missing or invalid `match.utcDate`
+  (`src/SportStats.Infrastructure/FootballData/FootballDataNormalizer.cs:140`). CoverageValidator adds
+  `kickoff_unverified` for any fixture without a UTC kickoff (`CoverageValidator.cs:115`).
+
+Two more constraints:
+- **Freshness.** The capture-to-verification age must be at most 5 minutes (`CoverageContracts.cs:17`;
+  `CoverageValidator.cs:51`). That is the offline default, not an approved policy.
+- **Blockers for 13 December 2026 onwards.** Any match in play, and any POSTPONED, SCHEDULED, SUSPENDED or CANCELLED
+  fixture at bootstrap. The run window must avoid live matches. Whether postponed or SCHEDULED fixtures exist is
+  unknown until the dry run.
+
+### F6. What reads will return
+
+- **`ReadCoreAsync`** is internal (`EfRecentFormReader.cs:21-22`). It takes an explicit `RecentFormReadPolicy`, with
+  cutoff meaning `observation-as-of`, and an explicit UTC `evaluatedAtUtc`. It needs a checkpoint that is Complete,
+  Reconciled and 380-member, with `VerifiedAtUtc <= evaluatedAtUtc < ExpiresAtUtc` (`:76-79`).
+- **Expiry.** After expiry it reports `CoverageVerified = false`. So a P5-7 check after expiry must pass an
+  `evaluatedAtUtc` inside the window and record that it did.
+- **Public standings** (`GET /api/seasons/{seasonId}/standings`) show the latest snapshot, with `Coverage`,
+  `Freshness` and `PointsAuthority` all `"unverified"` (`StandingsContracts.cs:35-37`).
+- **Recent Form on every row** is hard-coded `("unavailable", "match_coverage_unverified", null)`
+  (`StandingsContracts.cs:24`). There is no separate recent-form endpoint.
+
+### F7. Why not `sportstats_test`
+
+- **The fixture guard** pins database `sportstats_test` and user `sportstats_app`
+  (`tests/SportStats.IntegrationTests/PostgreSqlTestDatabaseFixture.cs:100-106`). It "does not ... clean up committed
+  data" (`:13-14`).
+- **The live write scenarios refuse an occupied PL scope**, for example `CompetitionPostgreSqlScenarios.cs:65-66`,
+  `InitialImportPostgreSqlScenarios.cs:28` and `RecentFormPostgreSqlScenarios.cs:87-88`.
+- **They insert the real provider IDs**: competition 2021, season 2502, teams 57/65, match 560542
+  (`InitialImportPostgreSqlScenarios.cs:29-33`; `RecentFormSyntheticScope.cs:116-125`). A committed real import would
+  collide on the external-identity unique indexes.
+- **Result.** Committing real data there breaks the never-commit live suite permanently, unless someone deletes data,
+  and nothing has DELETE.
+
+## 4. Decisions for the user
+
+Answer each with a letter. The recommended option is listed first.
+
+**D-P5-1. Commit target. Recommended: (a).**
+- **(a) A new dedicated database, `sportstats_ingest_trial`, in the existing `sportstats-pg-test` container.**
+  - **Owner:** the existing superuser `sportstats_test`, used only by the user for create, migrate, provision and drop.
+    The tool never connects as it.
+  - **After creating it:** `REVOKE ALL ON DATABASE ... FROM PUBLIC`.
+  - **Migration:** regenerate `0 -> 20261210212551` offline, strip the BOM, and compare it with the pinned F3 baseline
+    hash (`c61d71d9…69c5`, generated with BOM). Then apply it once with
+    `psql -X -q -v ON_ERROR_STOP=1`. The script is non-idempotent.
+  - **Then:** seed the `football` sport row with a retargeted copy of the seed script, and run a new read-only catalog
+    contract (history 5 rows, head, 18 tables, owner).
+  - **Approvals:** create, migrate, seed and drop are **four separate approvals**.
+  - **Cost:** new retargeted scripts, because the existing ones hard-code `sportstats_test`. The InitialImport target
+    pin also needs a production change (see D-P5-3).
+- **(b) `sportstats_test` itself.** Rejected. It breaks the never-commit live suite (F7). It also mixes real data into
+  the database whose guard means "nothing here is ever committed".
+- **(c) A second container, with a database also named `sportstats_test` and a role `sportstats_app`.** This passes
+  the existing pins with no production change. Not recommended: it defeats the name-based guard. A mis-set connection
+  string could then point the live suite at real data, or the tool at the test database, and neither would notice.
+
+**D-P5-2. Database roles. Recommended: (a).**
+- **(a) Two new roles on the trial database only, plus the existing owner for DDL.** `sportstats_app` is not used on
+  the trial database.
+  - **`sportstats_ingest`:**
+    - Attributes: `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT CONNECTION LIMIT 2
+      PASSWORD NULL`. The user sets the password with `\password`.
+    - Database and schemas: `CONNECT` on the database; `USAGE` on `platform` and `football`.
+    - `SELECT` on `platform.sports`.
+    - `SELECT, INSERT` on `platform.competitions`, `competition_external_ids`, `seasons`, `season_external_ids`, and on
+      `football.teams`, `team_external_ids`, `season_teams`, `matches`, `match_external_ids`, `standing_snapshots`,
+      `standing_rows`, `ingestion_batches`, `match_versions`, `checkpoint_matches`, `coverage_checkpoints`,
+      `season_ingestion_state`.
+    - Column `UPDATE` on `season_ingestion_state("Generation", "CurrentCheckpointId", "ManifestBaselineId")`.
+    - Column `UPDATE` on `coverage_checkpoints("InvalidatedAtUtc", "InvalidationReason", "SuccessorId")`.
+    - Nothing else. No table-level `UPDATE`; no `DELETE`, `TRUNCATE`, `REFERENCES`, `TRIGGER`, `MAINTAIN` or
+      `TEMPORARY`. No `CREATE` on the database or schemas. Owns nothing. No `__EFMigrationsHistory` access. No default
+      privileges.
+    - The column list is the one pinned and derived in P4-1. P5-1 re-derives it from the code (update statements in
+      `src`, `state.Advance`) and records the derivation.
+  - **`sportstats_trial_reader`:** the same attributes with `CONNECTION LIMIT 2`. `CONNECT`, `USAGE`, and `SELECT` only
+    on the relations the reader and the P5-7 checks read. It is used for every P5-7 check and every `CommitUnknown`
+    lookup, so verification cannot write.
+  - **Scripts:** delivered as `docs/sql/p5-*.sql` (exact list in "P5-1 scope") in the R2/R3
+    and P4-1 pattern: precondition DO, change, postcondition DO, read-only contract, exact rollback. They are ASCII and
+    LF, with hashes pinned in this document and rechecked before each run.
+  - **Cost:** two roles and their scripts.
+- **(b) One ingestion role only; P5-7 reads with it.** Cheaper, but verification would run with write privileges.
+- No superuser application path in either option. The tool refuses a superuser session (D-P5-3).
+
+**D-P5-3. Committing route. Recommended: (a).**
+- **(a) A new operator-only console tool, `tools/SportStats.ControlledIngestion`.** It captures and ingests in **one
+  process**; raw JSON is held only in memory.
+  - **Modes:**
+    - `--preview`: the default, no writes
+    - `--bootstrap --commit`
+    - `--ingest --commit`
+    - `--lookup`: read-only
+  - **Every `--commit` asks for a typed phrase**, for example `COMMIT PL 2026 TRIAL`. Redirected input is refused,
+    following the InitialImport pattern (`tools/SportStats.InitialImport/Program.cs:48-49`).
+  - **Production code changes**, the minimum, each shown in its own diff:
+    1. One line `[assembly: InternalsVisibleTo("SportStats.ControlledIngestion")]` in
+       `src/SportStats.Infrastructure/Properties/AssemblyInfo.cs`.
+    2. A target-identity parameter for InitialImport's `VerifyTargetAsync`, reachable **only** through the internal
+       `ApplyForSafetyVerificationAsync` / `PreviewAsync` path. The public `ApplyAsync` keeps
+       `ApplySafetyVerified => false` and the existing `sportstats_test` pin. The new parameter accepts only the exact
+       trial database and role, and still rejects superuser, elevated membership, pooling and enlist.
+  - **New code in the tool only**, offline-tested in P5-4:
+    - the `CoverageRequest` and approved-evidence builder (G2, G3)
+    - the state-row creation (G4)
+    - the read-only lookup (G5)
+  - **Unchanged:** `EfCombinedIngestionWriter.ApplyAsync`, `EfRecentFormReader.ReadAsync`,
+    `EfInitialImportStore.ApplyAsync`, every `*SafetyVerified` marker, the API DI registrations and endpoints, and the
+    test fixtures.
+  - **Cost:** two production changes, both visibility or parameterization, needing review. And a new tool.
+- **(b) Capture to an artifact, then import it.** **Violates the delivery plan** (`recent-form-delivery-plan.md:25-26,36-38`):
+  file admission stays disabled, and artifacts drop raw JSON (G1), so the writer cannot consume them. It would need an
+  admission path and an authority source that do not exist. Rejected.
+- **(c) Extend `tools/SportStats.InitialImport` to also ingest.** Not recommended. It mixes the create-only bootstrap
+  with the synchronization writer, which the delivery plan forbids (`:146-148`).
+
+**D-P5-4. Priority 0 policies needed before any real write.** None is recorded as decided in any document. Each row of
+the delivery plan's policy table (`recent-form-delivery-plan.md:182-192`) is **open**. Recommended values, scoped to
+this one trial only:
+
+| Policy | Status | Recommended value for P5 | Blocks |
+| --- | --- | --- | --- |
+| Source authority | Open (`:186`) | The user-approved, first-party, in-process capture by this tool (`:28-30`) is the source authority for this trial. It accepts football-data.org v4, the profile 2021/2502/2026 TOTAL/REGULAR_SEASON/null group, and full-time REGULAR scores. `PolicyVersion = "p5-trial-1"`. Not valid for public activation. | G3 evidence; P5-6 |
+| Bootstrap manifest approval | Open (`:186`, `:93-101`) | The manifest is the 20 teams and 380 directed fixtures from the P5-6 bootstrap capture, accepted only if each of the 380 directed pairs appears exactly once. The tool prints the counts and the manifest digest, and the user approves them at the commit prompt. `ManifestVersion = "pl-2026-27-m1"`. | P5-6 bootstrap |
+| Verified-negative and null semantics | **Decided by D-P5-8** (section 4a) | SCHEDULED, TIMED and POSTPONED with both scores null are legitimate; scores are stored as canonical null, never zero. FINISHED needs both scores and REGULAR duration. IN_PLAY, PAUSED, SUSPENDED, CANCELLED, AWARDED and unknown statuses stop the run. | P5-4 (I1); P5-5/P5-6 |
+| Cutoff, freshness, expiry | Open (`:188`) | Cutoff meaning `observation-as-of`; cutoff = the earlier of the two capture completions. Maximum verification age 5 minutes, the existing default, adopted for the trial only. Expiry = `VerifiedAtUtc` + 24 hours, so P5-7 runs inside the window. Exact definitions: "Freshness and expiry definitions" in the P5-0 record. Not a runtime freshness policy. | G3; P5-7 timing |
+| Correction authority | Open (`:189`) | None for P5. One batch only. Any adverse evidence, invalidation-only outcome or second batch is out of scope, and the run stops. | nothing in P5; Priority 6 |
+| Retention | Open (`:190`) | Keep the trial database and its single batch until a separate drop approval. No automatic deletion, no polling. | P5-8 cleanup |
+
+**D-P5-5. Close the commit gaps first? Recommended: (a).**
+- **(a) Yes: P5-3, a commit-allowed synthetic run before any real data.**
+  - **Target:** a second disposable database, `sportstats_commit_probe`, migrated the same way. It is separate from
+    the trial database, because the synthetic scope reuses the real external IDs 2021/2502 and would collide.
+  - **Harness:** a new test-only fixture pinned to that exact name and to `sportstats_ingest`. A new
+    `[Trait("Category","PostgreSQLCommitProbe")]` category, excluded from both the offline filter and
+    `PostgreSQLLive`. The existing fixtures are untouched.
+  - **It covers:**
+    - real-commit visibility from a fresh session
+    - committed stale rejection: session B's baseline-0 request after A's commit gives `StaleGeneration`
+    - `CommitUnknown` recovery: a lost-response seam after the real COMMIT, then the read-only lookup finds exactly one
+      batch
+    - durability across a reconnect
+  - **Afterwards:** the probe database is dropped, with its own approval.
+  - **Cost:** another database, test-only fixture code, and roughly one session.
+- **(b) Skip it.** Then the first real COMMIT ever executed is the one with real data. `CommitUnknown` recovery stays
+  untested until it is needed. A defect would surface on the trial target, mixed with real provenance.
+
+**D-P5-6. Provider requests. Recommended: (a).**
+- **(a) Two windows, each run by the user in their own terminal**, with `FootballData__ApiToken` and the role's
+  connection string set only in that session.
+  - **P5-5 dry run:** 5 GET requests: `/v4/competitions/PL`, `/teams`, `/matches`, then `/standings?season=2026`,
+    `/matches?season=2026`. Spaced at least 7 s, preview only, no commit.
+  - **P5-6 committed run:** the same 5 requests, again. A recapture is required: the 5-minute freshness and the
+    baseline comparison forbid reusing dry-run data.
+  - **When:** the user picks the window, at a time when no PL match is in play (F5). The user checks the fixture list
+    themselves; the tool also aborts if it sees IN_PLAY or PAUSED.
+  - **Stop conditions:** any non-200, `429` (report `Retry-After`, never retry), a timeout, any F5 blocker,
+    InitialImport conflicts, a mapping mismatch, CoverageValidator rejection, a target-identity mismatch, or the user
+    declining the prompt.
+  - **No other process may use the account during the window.** The quota is unverified (F4).
+- **(b) No dry run, only P5-6.** Saves 5 requests. A status blocker would then be found inside the committing window.
+
+**D-P5-7. Failure and undo. Recommended: (a).**
+- **(a) As in this table, no blind retry anywhere:**
+
+| Failure | Database effect | Next step |
+| --- | --- | --- |
+| Capture fails (non-200, 429, timeout) | none | Stop. A new window needs a new approval. |
+| Bootstrap validation or conflict | none (preview) or rollback | Stop. Record the code. A fix needs a new plan. |
+| Bootstrap commit returns unknown | unknown | Read-only lookup of the mappings with the reader role. Never re-run the bootstrap until the lookup is done. |
+| Ingest `Rejected` / `StaleGeneration` | none, rolled back | Stop. Record the reason code. |
+| `InvalidationOnly` | not reachable: no adverse evidence is produced in P5 | If seen, stop and treat it as a defect. |
+| `CommitUnknown` / `CleanupUnknown` | unknown | Read-only `--lookup` by `(StateId, IdempotencyKey)` from a fresh session as the reader role. If found, verify it in P5-7. If absent, it was not committed: a new capture and a new key, with a new approval. Never reuse the stale capture. |
+| Partial state after bootstrap (identities but no batch) | identities committed | Kept. The next approved ingest uses them. Nothing is deleted. |
+
+- **Cleanup:** drop the trial database (and the probe database) with a reviewed drop script. Each drop is its own
+  approval, taken only after P5-8 is recorded. The roles are rolled back with their rollback script, also separately.
+- **(b) Reset by deleting rows.** Rejected: no role has DELETE, and evidence is immutable by design.
+
+## 4a. D-P5-8: fixture status and kickoff policy (user decision, 2026-12-13)
+
+**Decision: (a), refined, recorded as given.** Fixtures are shown the way public football sites do it: a provisional time
+is still a time, and a postponed fixture is marked as such.
+
+**Accepted at bootstrap and ingestion:**
+- **SCHEDULED.** Its `utcDate` is stored as the kickoff. The kickoff is flagged as *provisional*. No time is ever
+  invented. If `utcDate` is missing the fixture is refused, and with a 380-fixture manifest that stops the run.
+- **TIMED and FINISHED.** Kickoff flagged as *confirmed*.
+- **POSTPONED.** Accepted with its last known `utcDate`, flagged as postponed. Scores stay null, never zero.
+
+**Refused, so the run stops:** IN_PLAY, PAUSED, SUSPENDED, CANCELLED, AWARDED, and any unknown status.
+
+**Evidence that SCHEDULED fixtures carry `utcDate`: none in the repository.**
+- The only recorded PL 2026 match observation had 80 FINISHED and 300 TIMED, so no SCHEDULED fixture was observed
+  (`api-validation.md:21-23`).
+- No repository document records `utcDate` presence per status. The cited provider pages (`provider-validation.md:189-191`,
+  `phase-02-9c-provider-evidence-and-corrections.md:64`) are referenced for the status vocabulary only.
+- SCHEDULED fixtures with a kickoff in tests are synthetic, for example `FootballIdentityMaterializerTests.cs:23`. They
+  are not evidence.
+- **Therefore:** the P5-5 dry run must print sanitized counts, per status, of fixtures with and without `utcDate`.
+  Specifically: SCHEDULED with and without `utcDate`, and POSTPONED with and without it. Counts only.
+
+**Where the flag lives.** The canonical model cannot store "provisional" today (F5: SCHEDULED and TIMED merge into
+one enum value). Two options:
+- **(a) Recommended for P5: keep it in the retained batch evidence only.** The immutable `ingestion_batches.MatchObservation`
+  keeps the raw `SCHEDULED`/`TIMED`/`POSTPONED` token for every fixture (F5). P5 makes no schema change, and P5-7 can
+  count the flags from the evidence. A queryable column comes later, with the API field (below), through its own
+  migration plan.
+  - **Cost:** the flag is not yet queryable by SQL or the API.
+- **(b) Add the column now, before P5.** That means a new migration and a new head, a new SQL review, re-certification
+  of `sportstats_test` (F3 contract, P4-2 contract) and new trial scripts.
+  - **Cost:** roughly one more F3-sized cycle before any capture.
+
+### Invalidation rule (refines `recent-form-delivery-plan.md:173-175`)
+
+The delivery plan says "kickoff changes ... invalidate dependent coverage". The user refines this:
+- A kickoff change, or a SCHEDULED->TIMED change, on a fixture that is **not FINISHED** must **not** invalidate the
+  Recent Form checkpoint. Recent Form only uses finished matches.
+- Changes to **FINISHED** fixtures (score, status, kickoff, retraction) still block, as today.
+
+**What the code does today** is stricter than "invalidate": any field difference from the predecessor version, on any
+fixture, rejects the whole batch with `correction_policy_unresolved` (`CombinedIngestionOperation.cs:268-269`,
+`SameFields` at `:302-306`). Invalidation-only happens only with independently authenticated adverse evidence, and
+nothing produces that today (F1). So the FINISHED half of the rule is "rejected, or invalidation-only with
+authenticated evidence", unchanged.
+
+**P5 is not affected.** P5 writes one batch with no predecessors, so no comparison runs. The rule matters from the
+second batch on (Priority 6).
+
+### Change map for the rule and the flag
+
+Every item is a production change with its own offline tests and its own approval. None is part of P5 except **I1**.
+
+| ID | Where | Change | Offline tests | When |
+| --- | --- | --- | --- | --- |
+| **I1** | `src/SportStats.Application/Football/InitialImport/InitialImportValidator.cs:40-49` | Add two accepted shapes: `SCHEDULED` (canonical Scheduled, both scores null) and `POSTPONED` (canonical Postponed, both scores null). Keep the `utcDate` requirement (normalizer `FootballDataNormalizer.cs:140`) and the season-date range check (`:36-39`). **Per the P5-0 decision, the REGULAR-duration check (`:46-49`) applies to FINISHED only.** For SCHEDULED, TIMED and POSTPONED, `score.duration` may be absent or null, and both scores must be null. `:47` calls `GetProperty("score")`, which throws when `score` is absent; I1 must turn that into a sanitized failure, not an exception. Every other status still fails `match.statusScoreContract`. | Accept SCHEDULED, TIMED and POSTPONED with null/null scores and duration absent, null or REGULAR. Accept FINISHED only with both scores and REGULAR. Reject each non-finished status with a score, a zero score or a one-sided score. Reject FINISHED without REGULAR. Reject a missing `utcDate` and a missing `score` object (sanitized). Reject IN_PLAY, PAUSED, SUSPENDED, CANCELLED, AWARDED and unknown. Existing TIMED/FINISHED cases unchanged. | **P5-4** (needed for P5) |
+| T1 | `tools/SportStats.ControlledIngestion` (tool, not production) | Preflight before any write: refuse IN_PLAY, PAUSED, SUSPENDED, CANCELLED, AWARDED and unknown statuses, and any missing `utcDate`. Print the sanitized per-status counts. | Fake captures for each refused status; the counts output shape. | P5-4 |
+| W1 | `CombinedIngestionOperation.cs:268-269` | Replace the blanket `SameFields` rejection with a transition classifier. Predecessor not FINISHED and successor not FINISHED, with only kickoff or status changing among SCHEDULED/TIMED/POSTPONED: write a successor version, no invalidation. Predecessor FINISHED with any change: unchanged (reject, or invalidation-only with authenticated adverse evidence). Identity, team or stage changes: unchanged (reject). | Each transition pair; FINISHED changes still reject; the successor checkpoint references the new versions; the predecessor chain is kept. | Priority 6 |
+| W2 | `CombinedIngestionOperation.cs:293-296` (`Fields`), `MatchVersionFields`, `FootballMatchVersion` in `CanonicalPersistence.cs`, `CanonicalPersistenceConfiguration.cs:62-70` | Carry a kickoff-state value (`Confirmed`/`Provisional`) from the source token into the version, with a CHECK constraint. **Needs a migration.** | Mapping per token; CHECK accepts and rejects; `SameFields` includes the new field. | With the API field (option (a)) or before P5 (option (b)) |
+| W3 | `FootballMatch` (`src/SportStats.Domain/Football/FootballMatch.cs`) and the `matches` table | The same kickoff-state value on the canonical match, so the matches API can read it. **Needs a migration.** Create-only data goes stale (R2), so the value is only as fresh as the bootstrap until a synchronization writer exists. | Domain constructor; EF mapping; legacy rows map to `unknown`. | With the API field |
+| C1 | `CoverageValidator.cs` | **No change needed.** It already accepts SCHEDULED, TIMED and POSTPONED with null goals (`:116-124`), requires a UTC kickoff for every fixture (`:115`), and has no predecessor comparison, so it never invalidates on reschedules. The refusal of SUSPENDED and CANCELLED stays in T1 and I1, not in this shared multi-sport validator. | Add regression cases: a SCHEDULED fixture with null goals is eligible; a POSTPONED one is excluded from results. | P5-4 (tests only) |
+| R0 | `EfRecentFormReader.cs` | **No change needed.** It reads only FINISHED REGULAR versions through the exact checkpoint membership. A non-finished successor version (after W1) is ignored for results. Only `InvalidationOnly` batches block reading, and W1 produces none for reschedules. | Regression: a checkpoint whose non-finished versions moved kickoff gives the same results. | Priority 6 (tests only) |
+
+**Hard blocker for Priority 6 (user, 2026-12-13): normal transitions are not decided.** The result transition from
+not-finished to FINISHED is also a "change". Today it rejects (`CombinedIngestionOperation.cs:268-269`). The delivery
+plan lists normal transitions as a Priority 0 decision (`recent-form-delivery-plan.md:173`). Until this is decided, no
+second batch can publish new results, and Priority 6 cannot start.
+
+**The user's intended direction, recorded as a proposal only** (for approval before Priority 6; not approved, not
+built):
+- Normal transitions create a new version without invalidation:
+  - SCHEDULED->TIMED
+  - TIMED/SCHEDULED->POSTPONED
+  - POSTPONED->SCHEDULED/TIMED
+  - TIMED->IN_PLAY/PAUSED->FINISHED
+- Any change to an already FINISHED fixture stays blocked.
+- **Conflicts to settle before approval** (see the P5-0 record, "Conflicts found"):
+  - IN_PLAY and PAUSED are refused in P5 (D-P5-8), and CoverageValidator rejects live scores
+    (`CoverageValidator.cs:119-123`).
+  - The canonical status merges SCHEDULED and TIMED (F5), so SCHEDULED->TIMED is invisible without W2.
+
+### Frontend and API (phase 03; recorded, not built)
+
+- **Display:**
+  - A provisional time looks like a confirmed one, with a small "TBC" marker and a tooltip, for example "Kick-off time
+    not yet confirmed".
+  - A postponed fixture shows "Postponed" instead of a time.
+- **API shape, proposed in `docs/matches-api.md` terms.** Add one field to each `items[]` entry of `GET /api/matches`:
+
+  ```json
+  {
+    "kickoffUtc": "2027-01-24T15:00:00Z",
+    "kickoffStatus": "provisional",
+    "status": "Scheduled"
+  }
+  ```
+
+  - `kickoffStatus` is one of:
+    - `"confirmed"`: TIMED, FINISHED, Live
+    - `"provisional"`: SCHEDULED, and POSTPONED with a last known date
+    - `"unknown"`: kickoff null, or a legacy row without the stored flag
+  - `status` keeps its existing names; `Postponed` already exists. The frontend shows "Postponed" when
+    `status == "Postponed"`, whatever `kickoffStatus` says.
+  - A string enum is proposed instead of `kickoffConfirmed: boolean`, because "unknown" is a real third state and the
+    enum can grow for other sports without a breaking change.
+  - The field is additive. Existing clients ignore it. It is not shown on the standings Recent Form contract, which
+    stays `unavailable`.
+- **Depends on W2/W3** (the migration). Nothing in this plan implements it.
+
+## 5. Phases
+
+Each phase stops for the user's approval. The Tech Lead is the only writer of code and documents.
+
+| Phase | What | Who runs it | Writes to DB | Calls provider | Evidence that ends it |
+| --- | --- | --- | --- | --- | --- |
+| P5-0 | Approve this plan and D-P5-1..8 | User | No | No | P5-0 record in this document (done 2026-12-13) |
+| P5-1 | Write the scripts listed in "P5-1 scope" (P5-0 record); generate the migration script offline; offline review; pin the hashes | Tech Lead (+ database and security review, read-only) | No | No | Every script exists, hashes pinned, review findings recorded |
+| P5-2 | Create both databases, migrate them, seed football, provision the roles; user sets the passwords with `\password`; run the contracts read-only | User, in their terminal; create, migrate and seed are separate approvals per database, roles one more | Yes (DDL, seed and grants only) | No | Contracts PASS; history 5, head matches, on both databases |
+| P5-3 | Commit-gap verification on `sportstats_commit_probe` with synthetic data; **single-shot** (see R10); dropping the probe database is a separate approval | Tech Lead writes the tests; user runs them | Yes, probe database only | No | Commit-probe category all pass; the four D-P5-5 cases recorded |
+| P5-4 | Tool code (with T1), the two production changes from D-P5-3, plus **I1** from D-P5-8 and the C1 regression tests; offline tests (fakes, no provider, no DB); review | Tech Lead (+ backend and security review) | No | No | Build 0/0; offline suite green; gates-unchanged tests pass; diff review |
+| P5-5 | Dry run: `--preview` captures 5 requests, plans the bootstrap, builds the coverage request, runs CoverageValidator in memory; no commit | User, in their terminal, with no PL match in play | No (read-only transactions) | Yes, 5 | Sanitized counts only, no team names and no payload: fixtures per provider status; SCHEDULED and POSTPONED with and without `utcDate`; duration presence (absent / null / REGULAR / other) per status; CANCELLED and SUSPENDED counts; bootstrap plan counts; coverage verdict. The last line is exactly one of `committed run would pass` or `committed run would stop: <reason codes>` |
+| P5-6 | The one committed run: bootstrap, then the state row, then the combined ingest, each with its typed confirmation | User, in their terminal | Yes, trial database | Yes, 5 | Tool outcome `Published`, generation 1, checkpoint ID, batch ID |
+| P5-7 | Read-only verification from fresh sessions as `sportstats_trial_reader` | User runs it; Tech Lead prepares the read-only queries and contract | No (`BEGIN READ ONLY ... ROLLBACK`) | No | Every acceptance check below PASS |
+| P5-8 | Record the results and the remaining unverified list; update the delivery-plan status line | Tech Lead | No | No | Docs updated; commit on approval |
+
+**Inside P5-6:**
+- If the bootstrap commits and the ingest then fails, stop and use D-P5-7.
+- The user may split P5-6 into P5-6a (bootstrap) and P5-6b (ingest) on separate days. P5-6b then needs its own fresh
+  capture, which costs 2 more requests.
+
+## 6. Verification and acceptance (P5-7)
+
+**How the checks run:**
+- read-only, from a fresh session, as `sportstats_trial_reader`, in `BEGIN TRANSACTION READ ONLY ... ROLLBACK`
+- through a reviewed, hashed contract script with output `check_id|name|status|detail` and no data values beyond counts
+  and IDs
+- also repeated after a reconnect
+
+**What must pass:**
+1. Exactly one `ingestion_batches` row. `season_ingestion_state.Generation = 1`. `CurrentCheckpointId` is set, equals
+   the one checkpoint, and `ManifestBaselineId` equals it (bootstrap).
+2. 20 `season_teams` participants. 380 expected fixture identities in `checkpoint_matches`, each referencing a selected
+   immutable `match_versions` row at generation 1. 380 match mappings. 380 distinct directed pairs.
+3. Standings: one snapshot and 20 rows. P/W/D/L/GF/GA/GD reconcile per team against the finished versions (the
+   checkpoint's Reconciled flag, recomputed independently by the check). Points are stored as the provider gave them,
+   never recomputed. Any team whose points differ from `3W + D` is listed as a possible adjustment.
+   `PointsAuthority` stays `unverified`.
+4. Kickoff flags (D-P5-8): counted from the retained batch evidence, SCHEDULED + TIMED + POSTPONED + FINISHED = 380.
+   No fixture without a kickoff. No non-finished fixture with a score.
+5. Provenance on the batch: the request paths, both capture intervals, `PolicyVersion = p5-trial-1`, the manifest
+   version, and digests and encodings. No raw payload, no team names beyond the existing columns, no token, header,
+   host or connection string.
+6. `ReadCoreAsync`, under the named exception E1 (P5-0 record; CLAUDE.md itself is unchanged): P5-7 only, read-only,
+   as `sportstats_trial_reader`, on `sportstats_ingest_trial`. With policy
+   `p5-trial-1` / `observation-as-of` and an `evaluatedAtUtc` inside the window, returns exactly what the offline
+   `RecentFormCalculator` computes on the same captured versions.
+7. The public API stays gated. Standings JSON for the trial season still shows Recent Form as `unavailable` /
+   `match_coverage_unverified` / `results: null`; the offline API tests cover this and are rerun. `ApplyAsync`,
+   `ReadAsync` and `EfInitialImportStore.ApplyAsync` still throw.
+8. `sportstats_test` is untouched: the P4-2 contract still PASSES, and the live suite still gives 102/102 when the
+   user chooses to run it.
+
+## 7. Risks
+
+- **R1. Mid-season statuses.** Under D-P5-8, SCHEDULED and POSTPONED are accepted after I1. IN_PLAY, PAUSED,
+  SUSPENDED, CANCELLED, AWARDED or an unknown status still stops the run. A CANCELLED or SUSPENDED PL fixture in the
+  season would block P5 until a separate decision. Whether POSTPONED fixtures carry `score.duration = REGULAR`, which
+  I1 keeps requiring, is unverified until P5-5.
+- **R2. InitialImport writes the canonical `matches` with their bootstrap status and scores, create-only.** These go
+  stale; the immutable versions are the truth for Recent Form. That is documented behaviour
+  (`phase-02-9g-initial-import.md`) and is acceptable for a trial.
+- **R3. Unknown provider quota.** The free-plan rate limit is unverified (`api-validation.md:77`). Each run makes 5
+  requests spaced at least 7 s apart and stops on the first 429 without retrying. Ten requests in two windows.
+- **R4. Two separate commits** (bootstrap, then ingest) are not atomic together. A failure between them leaves
+  identities without a batch. This is safe (D-P5-7) but must be recorded.
+- **R5. The production changes in D-P5-3 (a)** widen what one tool can reach. The review checks that only the internal
+  path accepts the trial target, and that every public gate and marker is unchanged. There are offline tests for both.
+- **R6. Season-less InitialImport fetch.** It returns the provider's current season. If that is not 2502, the bootstrap
+  rejects (season mismatch), fail-closed. UNVERIFIED until P5-5.
+- **R7. Live-match timing.** Standings that include a live result will not reconcile. The window choice is the user's.
+- **R9. Roles are cluster-wide.** `sportstats_ingest` and `sportstats_trial_reader` exist in the whole
+  `sportstats-pg-test` cluster. `sportstats_test` keeps the default database ACL, where `PUBLIC` has CONNECT and
+  TEMPORARY (`postgres-test-app-role-plan.md:133`). So the new roles can connect to `sportstats_test` and create temp
+  tables there, though they have no schema `USAGE` or table privileges on it. Revoking `PUBLIC` there would change
+  `sportstats_test` and fail the P4-2 contract. Open decision; see the P5-0 record, conflict K6.
+- **R10. The commit probe is single-shot.** The synthetic scope uses the real provider IDs 2021/2502
+  (`RecentFormSyntheticScope.cs`), and the writer pins competition 2021 (`CombinedIngestionOperation.cs:150`). Once
+  committed, the scope cannot be seeded again in the same database. A rerun means drop and recreate, each with its own
+  approval.
+- **R11. Login rules are not inspected.** Whether the server's client-authentication rules let the new roles log in
+  is unknown; HBA is outside what the Tech Lead may read. If a login fails in P5-2, the user diagnoses it; no
+  server configuration is changed under this plan.
+- **R8. Credential exposure in the user's terminal**, for example shell history. The rule in this plan applies: use
+  `\password` and set environment variables in the session. The tool never echoes them.
+
+## 8. Changes this plan would make (after approvals)
+
+- `docs/sql/p5-*.sql` and the generated migration script, as listed in "P5-1 scope" (P5-1)
+- `tools/SportStats.ControlledIngestion/*` and its unit tests (P5-4)
+- **Production, exactly three changes (D-P5-3):**
+  1. one `InternalsVisibleTo` line
+  2. the internal-only InitialImport target setting
+  3. I1, the InitialImport status allowlist for SCHEDULED and POSTPONED, with duration required for FINISHED only
+
+  Any further production change stops the work and goes back to the user (P5-4).
+- **Not in P5, recorded for later:** W1-W3 and the R0 tests (Priority 6 and phase 03), and the `kickoffStatus` API field
+  (phase 03), each with its own plan and approval
+- **Test-only:** the commit-probe fixture and tests, in their own category (P5-3)
+- Records in this document; the delivery-plan status line (P5-8)
+
+**Not changed:** the public gates and `*SafetyVerified` markers, DI registrations, API endpoints, migrations and
+schema, `sportstats_test`, `sportstats_app`, the existing fixtures and `NeverCommitInterceptor`, and untrusted
+admission.
+
+## 9. Approvals needed now
+
+P5-0 is recorded below. What remains to approve before any further work:
+1. **The open conflicts K1-K6** in the P5-0 record. K1, K2, K3 and K4 must be settled before P5-4. K6 must be settled
+   before P5-2.
+2. **The go-ahead for P5-1**, exactly as scoped in "P5-1 scope". It is offline: scripts are written and reviewed, and
+   none is run.
+
+Every later phase needs its own approval.
+
+## P5-0 record, 2026-12-13: decisions
+
+The user decided all of the following on 2026-12-13:
+
+**D-P5-1 (a). Commit target.** A new database `sportstats_ingest_trial` in the existing `sportstats-pg-test`
+container. Create, migrate, seed and drop are separate approvals.
+
+**D-P5-2 (a). Roles.**
+- `sportstats_ingest` has only the inserts and column updates the code needs (§4, D-P5-2 (a)).
+- `sportstats_trial_reader` is SELECT-only.
+- Both come as provision, contract and rollback scripts with SHA-256 hashes, as in R2/R3 and P4-1.
+- Passwords are set only by the user, in the user's terminal, with `\password`. They are never asked for, generated, or
+  put in commands, scripts or reports.
+
+**D-P5-3 (a). Route.** `tools/SportStats.ControlledIngestion` captures and ingests in one process, with an explicit
+`--commit` flag and a typed confirmation before every commit.
+- **Production changes are limited to exactly three:**
+  1. the `InternalsVisibleTo` line in `src/SportStats.Infrastructure/Properties/AssemblyInfo.cs`;
+  2. an internal-only target setting for InitialImport. The current `sportstats_test`/`sportstats_app` behaviour stays
+     unchanged for every existing caller (`EfInitialImportStore.cs:19,195,210`);
+  3. I1.
+- **Offline tests must prove** that the public `EfCombinedIngestionWriter.ApplyAsync`, `EfRecentFormReader.ReadAsync`
+  and InitialImport's `ApplySafetyVerified` gate still throw or refuse, and that the API DI registrations are
+  unchanged.
+- **Stop rule:** if any further production change turns out to be needed, work stops and the user is told.
+
+**D-P5-4. The trial values are accepted, with policy version `p5-trial-1`:**
+- Source authority: the approved in-process capture.
+- Bootstrap manifest: 20 teams and 380 directed fixtures, approved by the user at the commit prompt.
+- Null semantics: non-finished fixtures store null scores, never zero.
+- Freshness: `observation-as-of` cutoff, the existing 5-minute value, expiry after 24 hours. Definitions below.
+- Correction authority: none; one batch only.
+- Retention: keep everything until the user approves a drop.
+
+**D-P5-5 (a). Commit probe first.** A synthetic commit probe on a separate disposable database,
+`sportstats_commit_probe`, runs before any real data. It must cover:
+- real-commit visibility from a second session;
+- stale rejection after another session's committed publication;
+- `CommitUnknown` recovery through a read-only lookup;
+- state after a reconnect.
+
+Dropping the probe database afterwards is a separate approval.
+
+**D-P5-6 (a). Provider requests.** A dry run (5 requests), then the committed run (5 requests). The user runs both in
+their own terminal, with no PL match in play. The dry run prints sanitized counts only:
+- fixtures per provider status;
+- SCHEDULED and POSTPONED fixtures with and without `utcDate`;
+- duration presence per status.
+
+It ends with exactly one line: "committed run would pass" or "committed run would stop", and why.
+
+**D-P5-7 (a). Failure and undo.** The §4 failure table applies: no retries, a read-only lookup after an uncertain
+commit, and drops approved separately.
+
+**D-P5-8 (a).** As written in §4a, with these confirmations:
+- SCHEDULED is accepted with its `utcDate` as a provisional kickoff. POSTPONED is accepted with its last known
+  `utcDate`. Scores are null, never zero.
+- A missing `utcDate` stops the run. No time is ever invented.
+- IN_PLAY, PAUSED, SUSPENDED, CANCELLED, AWARDED and unknown statuses stop the run. They are enforced in the tool
+  pre-check (T1) and in I1, not in CoverageValidator.
+- Agreed for phase 03: "TBC" for provisional times, "Postponed" for postponed fixtures, and the `kickoffStatus` field
+  (`"confirmed"` / `"provisional"` / `"unknown"`). Recorded, not built.
+
+**Provisional flag (a).** It is kept only in the stored batch evidence for P5, with no migration now. W2, W3 and the
+`kickoffStatus` field come later, together, under their own migration plan.
+
+### Open points: the user's answers
+
+1. **Results after the first batch:** not decided. It is a **hard blocker for Priority 6**. The intended direction is
+   recorded as a proposal only (§4a).
+2. **CANCELLED or SUSPENDED fixtures:** the run stops and the user decides separately. The dry run reports them.
+3. **Duration:** I1 requires REGULAR duration only for FINISHED fixtures. SCHEDULED, TIMED and POSTPONED fixtures must
+   have null scores, and their duration may be absent or null (§4a, I1). Every accepted and refused status gets an
+   offline test.
+4. **Delivery-plan edit:** made in P5-8.
+
+### Contradictions: the user's answers
+
+1. **E1, a named exception to the CLAUDE.md `ReadCoreAsync` rule.** `ReadCoreAsync` on real trial data is approved for
+   the P5-7 read-only verification only, through `sportstats_trial_reader`, on `sportstats_ingest_trial`.
+   - It stays internal, and the public `ReadAsync` gate stays closed.
+   - CLAUDE.md is not edited. The exception exists only here and covers nothing else.
+2. **Items 2-5:** fixed by a separate docs-only change with dated notes. Nothing old was deleted.
+   - `recent-form-priority-4a-runtime-readiness.md`: after the disposable-target paragraph.
+   - `recent-form-delivery-plan.md`: after the "PostgreSQL runtime boundary" migration paragraph, and after the
+     "next coding slice" paragraph.
+   - `provider-validation.md`: after the `--artifact-output` paragraph.
+3. **Item 6:** the free-plan rate limit is recorded as unverified. The tool makes 5 spaced requests per run and stops on
+   the first 429 (R3).
+
+### Freshness and expiry definitions (from the code)
+
+All values below are UTC instants that the tool supplies. The database clock is not consulted by the writer.
+
+- **`VerifiedAtUtc`** (`CanonicalFreshness.VerifiedAtUtc`):
+  - It must not be earlier than either capture's completion (`CombinedIngestionOperation.cs:38-39`).
+  - It must not be earlier than the snapshot cutoff (`CoverageValidator.cs:49`).
+  - It must not be earlier than any observation's retrieval time (`CoverageValidator.cs:111`).
+  - It must not be later than `EvaluatedAtUtc` (`CoverageValidator.cs:48`).
+  - **Trial definition:** the tool's clock reading taken after both captures have completed and the tool has built and
+    pre-validated the complete coverage request.
+- **The "5-minute" value** is `CoverageProfile.MaximumVerificationAge = TimeSpan.FromMinutes(5)`
+  (`CoverageContracts.cs:17`). The writer's call to CoverageValidator (`CombinedIngestionOperation.cs:273`) rejects
+  with `canonical_verification_stale` when `EvaluatedAtUtc - VerifiedAtUtc > 5 minutes` (`CoverageValidator.cs:51`).
+  - **It is not the gap between the two captures.** No code bounds that gap.
+  - **It is not the age at commit.** `EvaluatedAtUtc` is a value in the request (`CoverageContracts.cs:50-52`), not
+    the commit time, and nothing checks the clock at `COMMIT`.
+  - **Trial definition:** the tool sets `EvaluatedAtUtc` from its clock immediately before calling `ExecuteAsync`.
+    So the 5 minutes bound the time from verification to the start of the committing transaction. The lock wait
+    inside it can add up to 15 s (`EfCombinedIngestionSession.cs:15`, the default `maxLockWait`).
+  - See K1 for an extra capture-span bound.
+- **Expiry.** `ExpiresAtUtc` is an absolute instant in the approved evidence. It must be later than `VerifiedAtUtc`
+  (`CombinedIngestionOperation.cs:159`). It is stored on the checkpoint (`:276-277`), with a CHECK that it is not
+  earlier than `VerifiedAtUtc` (`CanonicalPersistenceConfiguration.cs:91`).
+  - The reader accepts a checkpoint only while `VerifiedAtUtc <= evaluatedAtUtc < ExpiresAtUtc`
+    (`EfRecentFormReader.cs:79,153`).
+  - **Trial definition:** `ExpiresAtUtc = VerifiedAtUtc + 24 hours`. The 24 hours start at verification time, not at
+    capture time and not at commit time.
+  - P5-7 must run before then, or pass an `evaluatedAtUtc` inside the window and record that it did.
+- **Cutoff.** `CoverageSnapshot.CutoffUtc` is the earlier of the two capture completions (`observation-as-of`). It
+  must be `<= VerifiedAtUtc`, and every FINISHED kickoff must be `<= CutoffUtc` (`CoverageValidator.cs:126-128`).
+
+### Conflicts found while recording (reported, not resolved)
+
+- **K1. The 5-minute value does not bound the capture span.** The two captures could be far apart, and only the
+  standings/matches reconciliation would catch a change between them.
+  - Proposal, a tool-only check needing no production change: refuse when the first request's start and the last
+    capture's completion are more than 5 minutes apart.
+  - Needs the user's yes or no before P5-4.
+- **K2. The InitialImport target setting must also cover preview and sport lookup.** `VerifyTargetAsync` is also called
+  by the public `PreviewAsync` and `ResolveFootballSportIdAsync` (`EfInitialImportStore.cs:23,34`), not only by the
+  internal apply seam.
+  - The least invasive form: an internal constructor overload that carries the allowed target identity. The public
+    constructor keeps the `sportstats_test`/`sportstats_app` pin.
+  - Consequence: a store built through the internal constructor runs the public `PreviewAsync` against the trial
+    database. The public `ApplyAsync` still throws.
+  - This stays within "internal-only target setting", but it should be confirmed.
+- **K3. The bootstrap commit would go through `ApplyForSafetyVerificationAsync`.** The code calls it an "internal
+  verification seam" (`EfInitialImportStore.cs:58-59`). `phase-02-9g-initial-import.md` says durable commit "has not
+  been executed or approved".
+  - Committing real data through it is outside its stated purpose, the same way E1 is for `ReadCoreAsync`.
+  - Proposal: a second named exception, **E2**: this seam, on `sportstats_ingest_trial` only, as `sportstats_ingest`,
+    in P5-6 only. The gate (`ApplySafetyVerified => false`) is unchanged.
+  - Needs the user's yes or no.
+- **K4. I1 and existing TIMED fixtures with REGULAR duration.** The user's rule says non-finished duration "may be
+  absent or null". The current validator *requires* REGULAR for TIMED (`InitialImportValidator.cs:46-49`), and the
+  existing tests and earlier captures depend on it.
+  - I1 as written keeps REGULAR accepted for non-finished fixtures, alongside absent or null.
+  - Refusing REGULAR on non-finished fixtures would be a narrower rule and would likely break current data. Confirm.
+- **K5. The Priority 6 proposal and P5 rules disagree on live states.**
+  - The proposal includes TIMED->IN_PLAY/PAUSED->FINISHED, but D-P5-8 refuses IN_PLAY and PAUSED, and CoverageValidator
+    rejects live scores (`CoverageValidator.cs:119-123`).
+  - SCHEDULED->TIMED is invisible in the canonical status without W2.
+  - To settle before Priority 6, not now.
+- **K6. Cluster-wide roles and `sportstats_test`'s default ACL** (R9).
+  - (a) Accept it: no table access is possible, and record it.
+  - (b) Revoke `PUBLIC` CONNECT/TEMPORARY on `sportstats_test`. That is a change to `sportstats_test`, needs a P4-2
+    contract update, and is a separate approval.
+  - (c) Add `REVOKE CONNECT ON DATABASE sportstats_test FROM` the new roles. That has no effect while `PUBLIC` keeps
+    CONNECT.
+  - Recommended: (a). Needs a decision before P5-2.
+- **K7. Correction to my earlier report.** `provider-validation.md:5-6` was not wrong: "versioned" refers to the
+  schema-version-1 reconciliation artifact (`offline-standings-reconciliation.md:31,127`). The docs fix adds a
+  clarification note, not a correction.
+- **K8. Verification time versus the locked reread.** The delivery plan says canonical verification time "records when
+  the controlled process actually validated the complete read set" (`recent-form-delivery-plan.md:197-199`). In the
+  code, `VerifiedAtUtc` is fixed before `ExecuteAsync`, so before the authoritative mapping reread under the lock.
+  - The reread must equal the pre-read identities, or the writer rejects (`CombinedIngestionOperation.cs:207-213`), so
+    nothing unverified is published.
+  - But the timestamp precedes the locked reread by up to the lock wait. Recorded; no change proposed.
+
+### P5-1 scope (defined here; not started)
+
+**Rules for every script:**
+- Location `docs/sql/`. ASCII, LF, no BOM. `search_path` set to `pg_catalog`. Value-free `RAISE` messages. No password
+  and no connection string.
+- Fail-closed precondition and postcondition DO blocks, copying the R2/R3 and P4-1 pattern
+  (`docs/sql/postgres-test-app-canonical-grants-provision.sql`).
+- **Database allowlist.** Each script asserts that `current_database()` is one of `sportstats_ingest_trial` or
+  `sportstats_commit_probe`, and never `sportstats_test`. The create and drop scripts, which connect elsewhere, assert
+  the target name instead.
+- The operator identity is `sportstats_test` (superuser, owner), checked as `current_user = session_user`.
+- **Hashes:** SHA-256 pinned in this document and recomputed immediately before each run (`core.autocrlf`, as in P4-1).
+- **Who runs them:** the user, in their own terminal. The Tech Lead runs none.
+
+| # | File | What it does | Run by / connected to | Commits | Offline review |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `p5-trial-database-create.sql` | Precondition: target absent, operator is the owner superuser. `CREATE DATABASE sportstats_ingest_trial OWNER sportstats_test` (outside a transaction, as PostgreSQL requires), then `REVOKE ALL ON DATABASE ... FROM PUBLIC`, then a postcondition. | `sportstats_test`, connected to `sportstats_test` (only to issue `CREATE DATABASE`; nothing in `sportstats_test` changes) | Yes | Statement list; no other database touched; precondition fails closed if the target exists |
+| 2 | `p5-probe-database-create.sql` | The same for `sportstats_commit_probe` | as 1 | Yes | as 1 |
+| 3 | `p5-migrate-precondition.sql` | Run immediately before the migration script in the same psql call. Asserts the allowlisted database, the owner, and an empty database (no `platform`/`football` schemas, no `__EFMigrationsHistory`). | `sportstats_test`, connected to the target | No | Fails closed on `sportstats_test` and on any non-empty database |
+| 4 | `baseline-to-20261210212551.sql` (generated) | The full migration chain `0 -> 20261210212551`, generated offline with `dotnet ef migrations script 0 20261210212551` through the no-connection design-time factory (`SportStatsDesignTimeDbContextFactory.cs:7`). It is non-idempotent, so it is applied exactly once per database. | `sportstats_test`, connected to the target, `psql -X -q -v ON_ERROR_STOP=1`, no `-1` | Yes (its own transactions) | The as-generated file (with BOM) is hashed and compared with the F3 pin `c61d71d9…69c5` (`recent-form-f3-index-text-bounds-plan.md:204`); then the BOM is stripped and the stripped hash is pinned here, as in F3. Kept in `.local/sql-review/p5/` (ignored), as in F3. Any difference stops the work. |
+| 5 | `p5-database-catalog-contract.sql` | Read-only contract with output `check_id\|name\|status\|detail`: allowlisted database; history 5 rows and head; 18 tables and their schemas owned by `sportstats_test`; no RLS; database ACL without `PUBLIC`; checks 99 OVERALL | `sportstats_test` or `sportstats_trial_reader`, `BEGIN READ ONLY ... ROLLBACK` | No | One `SELECT`; no catalog that holds passwords is read |
+| 6 | `p5-football-sport-seed.sql` | A copy of `postgres-test-football-sport-seed.sql` retargeted to the allowlist: inserts the single `football` sport row; the precondition requires empty `sports` and `competitions` | `sportstats_test`, connected to the target | Yes | Diff against the original shows only the target checks changed. Rollback = drop the database (no separate seed rollback). |
+| 7 | `p5-roles-create.sql` | Cluster-wide: `CREATE ROLE sportstats_ingest` and `CREATE ROLE sportstats_trial_reader` with `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT CONNECTION LIMIT 2 PASSWORD NULL`; no memberships | `sportstats_test`, any database | Yes | Attributes match D-P5-2; precondition requires both roles absent |
+| 8 | `p5-roles-drop.sql` (rollback of 7) | `DROP ROLE` for both. The precondition requires that they own nothing and hold no grants in any database, so 11 must run first in each database. | `sportstats_test` | Yes | Fails closed while any grant remains |
+| 9 | `p5-grants-provision.sql` | Per database: `CONNECT` to both roles; `USAGE` on `platform`/`football`. Ingest: the SELECT/INSERT list and the 6 column `UPDATE`s of D-P5-2 (a). Reader: SELECT only. No `TEMPORARY`, no `CREATE`, nothing on `__EFMigrationsHistory`. | `sportstats_test`, connected to each target | Yes | Grant list re-derived from the code (update and lock statements in `src`, `state.Advance`, InitialImport inserts) and recorded; postcondition checks the exact ACL |
+| 10 | `p5-grants-contract.sql` | Read-only: role attributes; no memberships; exact table and column privileges per role; no history access; nothing owned; database ACL; checks 99 OVERALL | `sportstats_test`, `BEGIN READ ONLY ... ROLLBACK` | No | As 5 |
+| 11 | `p5-grants-rollback.sql` | Revokes exactly what 9 granted, then a postcondition | `sportstats_test`, connected to each target | Yes | Mirror of 9 |
+| 12 | `p5-trial-database-drop.sql` | Precondition: name is `sportstats_ingest_trial`, not `sportstats_test`, no other sessions. `DROP DATABASE sportstats_ingest_trial`. | `sportstats_test`, connected to `sportstats_test` | Yes | Hard-coded name; fails closed on anything else |
+| 13 | `p5-probe-database-drop.sql` | The same for `sportstats_commit_probe` | as 12 | Yes | as 12 |
+
+**P5-1 also includes:**
+- a review of all 13 by the database and security specialists, read-only;
+- the static checks from P4-1 G4, plus a check that each DO body has an even number of quotes;
+- the hash table and the findings, recorded here.
+
+**P5-1 does not:**
+- run any script;
+- connect to any database;
+- write tool code or tests;
+- change anything in `sportstats_test`, `sportstats_app` or the gates.
