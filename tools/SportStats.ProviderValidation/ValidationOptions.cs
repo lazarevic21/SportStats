@@ -1,7 +1,7 @@
 namespace SportStats.ProviderValidation;
 
 public sealed record ValidationOptions(bool Live, string Competition = "PL", int? Year = null,
-    bool Compare = false, int SpacingSeconds = 7)
+    bool Compare = false, int SpacingSeconds = 7, bool Standings = false, int? Season = null)
 {
     public static bool TryParse(string[] args, out ValidationOptions options)
     {
@@ -12,14 +12,17 @@ public sealed record ValidationOptions(bool Live, string Competition = "PL", int
             var arg = args[i];
             if (!seen.Add(arg)) return false;
             if (arg == "--live") options = options with { Live = true };
+            else if (arg == "--standings") options = options with { Standings = true };
             else if (arg == "--compare") options = options with { Compare = true };
-            else if (arg is "--competition" or "--year" or "--spacing-seconds")
+            else if (arg is "--competition" or "--year" or "--spacing-seconds" or "--season")
             {
                 if (++i >= args.Length) return false;
                 var value = args[i];
                 if (arg == "--competition") options = options with { Competition = value };
                 else if (int.TryParse(value, out var number))
-                    options = arg == "--year" ? options with { Year = number } : options with { SpacingSeconds = number };
+                    options = arg == "--year" ? options with { Year = number }
+                        : arg == "--season" ? options with { Season = number }
+                        : options with { SpacingSeconds = number };
                 else return false;
             }
             else return false;
@@ -29,5 +32,7 @@ public sealed record ValidationOptions(bool Live, string Competition = "PL", int
 
     public bool IsValid => Competition is { Length: > 0 and <= 64 } &&
         Competition.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') &&
-        (Year is null or >= 2000 and <= 2100) && SpacingSeconds is >= 7 and <= 300;
+        (Year is null or >= 2000 and <= 2100) && SpacingSeconds is >= 7 and <= 300 &&
+        (Standings ? Competition == "PL" && Season is >= 2000 and <= 2100 && Year is null && !Compare
+            : Season is null);
 }

@@ -34,6 +34,13 @@ The repository README identifies backend-only provider access, caching, backgrou
 
 ## Future QA checklist (not executed)
 
+Standings inspection tooling is now prepared with an explicit selected-season
+mode; see [provider validation](provider-validation.md#standings-validation-one-selected-season).
+This tooling and its synthetic offline tests do not add actual-response evidence.
+The nested standings contract and official-points authority remain unverified
+until a sanitized observation is obtained and assessed. The provider's public v4
+documentation also warns that historical/filtered standings may omit deductions.
+
 After authorization for further validation or Phase 2 work:
 
 - Record execution time, endpoint parameters, HTTP status, and sanitized evidence without retaining credentials or authentication headers.

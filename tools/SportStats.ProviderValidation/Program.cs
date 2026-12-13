@@ -7,7 +7,7 @@ using SportStats.ProviderValidation;
 
 if (!ValidationOptions.TryParse(args, out var options) || !options.Live)
 {
-    Console.WriteLine("No requests made. Usage: --live [--competition PL] [--year YYYY] [--spacing-seconds 7..300] [--compare]");
+    Console.WriteLine("No requests made. Usage: --live [--competition PL] [--year YYYY] [--spacing-seconds 7..300] [--compare] OR --live --standings --competition PL --season YYYY");
     return 2;
 }
 
@@ -21,6 +21,12 @@ try
     services.AddFootballDataClient(configuration);
     services.AddSingleton<IFootballMatchObservationNormalizer, FootballDataNormalizer>();
     using var provider = services.BuildServiceProvider();
+    if (options.Standings)
+    {
+        var standings = new StandingsValidationRunner(
+            (IFootballStandingsClient)provider.GetRequiredService<IFootballDataClient>());
+        return await standings.RunAsync(options, Console.Out, cancellation.Token);
+    }
     var runner = new ProviderValidationRunner(provider.GetRequiredService<IFootballDataClient>(),
         provider.GetRequiredService<IFootballMatchObservationNormalizer>());
     return await runner.RunAsync(options, Console.Out, Console.In, cancellation.Token);
