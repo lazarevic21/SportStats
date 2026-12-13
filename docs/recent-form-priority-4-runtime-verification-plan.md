@@ -1,7 +1,7 @@
 # Recent Form Priority 4: runtime verification plan
 
 Date: 2026-12-11. Worktree `.local/complete-standings`, branch `phase/complete-standings`.
-Status: **approved 2026-12-11 with all recommended options; P4-1 scripts written and reviewed offline.** No grant, code or database change has been made yet, and none is
+Status: **approved 2026-12-11 with all recommended options; P4-1 scripts reviewed offline; P4-2 grants applied 2026-12-13 and contract PASS (14/14).** The only database change so far is the P4-2 grants. No code has changed, and no further change is
 authorized by this document.
 
 Inputs:
@@ -357,3 +357,31 @@ There are 16 new explicit ACL entries, 56 in total.
 
 **Verdict:** ready for P4-2. Applying the provision and running the contract need
 your separate approval.
+
+## P4-2 record, 2026-12-13: provision applied, contract PASS
+
+Approved by the user on 2026-12-13 ("go ahead with P4-2").
+
+- **Hash check:** re-computed right before execution, equal to the P4-1 pins:
+  provision `70f2bb52…ae23`, contract `293a9363…056b`. Target: container
+  `sportstats-pg-test`, image `postgres:17`, running.
+- **Provision:** `docker exec -i sportstats-pg-test psql -X -v ON_ERROR_STOP=1 -U
+  sportstats_test -d sportstats_test < docs/sql/postgres-test-app-canonical-grants-provision.sql`.
+  Output `BEGIN, SET×3, DO, GRANT×3, DO, COMMIT`, exit 0. Both the precondition and the postcondition
+  DO blocks passed, so the database was in the expected R3 state before the change.
+- **Contract, run 1 (not valid evidence):** run without the documented wrapper.
+  Checks 1 and 3-14 were true. Check 2 `read_only_transaction` was false and OVERALL was false, as
+  designed. The body is one `SELECT`, so the run changed nothing.
+- **Contract, run 2 (the evidence):** run inside the documented wrapper (`psql -X -q -t -A
+  -F '|' -v ON_ERROR_STOP=1`; `BEGIN TRANSACTION READ ONLY`; `SET LOCAL search_path,
+  standard_conforming_strings, lock_timeout 5s, statement_timeout 60s`; contract;
+  `ROLLBACK`). **Checks 1-14 all true; OVERALL (99) true**, exit 0. Observed: server
+  170011; 56 explicit ACL entries, none missing or extra; 18 tables owned by `sportstats_test`; history 5
+  rows, head `20261210212551_IndexedTextByteBounds`; exact 6 column `UPDATE` grants;
+  `match_versions`, `ingestion_batches`, `checkpoint_matches` have no `UPDATE`.
+- **Consequence:** the R3 contract (`postgres-test-app-role-contract.sql`) now fails
+  checks 8 and 9 by design (G2). Use this contract from now on until the rollback script
+  runs.
+
+**Next:** P4-3, the test harness and scenarios, built and tested offline. No database
+access is needed for that phase.
