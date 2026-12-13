@@ -1,7 +1,7 @@
 # Recent Form Priority 4: runtime verification plan
 
 Date: 2026-12-11. Worktree `.local/complete-standings`, branch `phase/complete-standings`.
-Status: **approved 2026-12-11 with all recommended options; P4-1 scripts reviewed offline; P4-2 grants applied 2026-12-13 and contract PASS (14/14); P4-3 harness written 2026-12-13, offline green, live run (P4-4) pending.** The only database change so far is the P4-2 grants. No production code has changed, and no further change is
+Status: **approved 2026-12-11 with all recommended options; P4-1 scripts reviewed offline; P4-2 grants applied 2026-12-13 and contract PASS (14/14); P4-3 harness written 2026-12-13, offline green; P4-4 live run PASS 102/102 on 2026-12-13; P4-5 not needed; P4-6 recorded. Priority 4 is complete within D-P4-1 (a) (never commit).** The only database change so far is the P4-2 grants. No production code has changed, and no further change is
 authorized by this document.
 
 Inputs:
@@ -452,3 +452,65 @@ session's committed publish, a lost response after a real COMMIT, and `CommitUnk
 R5/R6, run `dotnet test SportStats.slnx -c Release --filter "Category=PostgreSQLLive"`. Expected: **102 run**
 (84 existing + 18 new), all passing. Share only the counts, the failing test names and their FailedChecks lines.
 Those lines contain check names only, no data.
+
+## P4-4 record, 2026-12-13: live run (operator)
+
+The operator ran this in their own terminal, from `.local/complete-standings` at commit `3973584`, with the opt-in
+and the `sportstats_app` connection string set:
+`dotnet test SportStats.slnx -c Release --filter "Category=PostgreSQLLive"`. Target: `sportstats_test` on the local
+container `sportstats-pg-test`, listening only on `127.0.0.1`.
+
+**Result: total 102, failed 0, succeeded 102, skipped 0; integration run 62.0 s.** That is the 84 existing tests plus
+the 18 new Priority 4 cases. The only warning was the expected "no test matches the filter" from
+`SportStats.UnitTests`.
+
+**Earlier attempts the same day, recorded for completeness:** none of them reached the database. In order:
+1. Run from the repo root without the opt-in: 84 tests skipped, and the P4 tests weren't present.
+2. Opt-in set but no valid connection string: 102 refused by `ValidateConfiguration`.
+3. Wrong port: 102 refused while opening the connection, about 4 s each.
+No privilege, guard or test was changed between attempts; only the operator's terminal configuration changed.
+
+**What this run establishes** (rolled back, never committed, `sportstats_app` with the P4-2 grants), with the scenario
+order in brackets:
+- [2] Constraints and checks reject mismatched rows with the expected SQLSTATEs. Every privilege that wasn't granted
+  is absent (`42501`), and the one granted column update works.
+- [3] One publication is complete inside its own transaction: generation 1, pointer, a complete checkpoint, 380
+  versions and memberships, 22 finished, 20 standing rows. A second session sees none of it.
+- [4] A fault or cancellation after each of the four writer steps leaves nothing partial visible elsewhere, and
+  everything rolls back. That's 8 cases.
+- [5] A second writer blocks on the scope lock. It times out within its bounded wait, or continues after the holder
+  rolls back.
+- [6] Real SQL checks: StaleGeneration, AlreadyApplied, idempotency_conflict, and invalidation-only (generation 2,
+  pointer cleared, evidence retained, reader unavailable).
+- [7] The reader refuses a checkpoint with 379 members and newer standings without coverage, and accepts the
+  380-member control.
+- [8] The reader returns exactly what the offline calculator computes, in one statement: counts, W/D/L, the cutoff
+  boundary, tie order with adversarial UUIDs, expiry and policy refusals. EXPLAIN was captured as evidence only
+  (D-P4-4).
+
+P4-5 was not needed: no test-side defect was found, and no production defect was found.
+
+## P4-6 record, 2026-12-13: results and what remains unverified
+
+Priority 4 ("verify the reviewed schema on the authorized disposable target; real races, rollback visibility,
+retries, invalidation-only; bounded query execution/order/plans") is **verified within D-P4-1 (a)**. That means
+inside transactions that are never committed.
+
+**Still unverified, by design of D-P4-1 (a):**
+- visibility to other sessions after a real COMMIT;
+- stale rejection after another session's committed publication;
+- a response lost after a real COMMIT, and recovery from `CommitUnknown`;
+- durable checkpoint state across connections or restarts.
+
+**Also not covered:**
+- the measured performance matrix and its budgets (deferred to P4-C under D-P4-4);
+- cache coherence;
+- live provider capture and real data volumes (Priority 5).
+
+**Gates are unchanged:** `ApplyAsync` and the public `ReadAsync` still throw. Ingestion, public Recent Form and live
+capture remain closed. Nothing in this record authorizes opening them.
+
+**Next (needs separate approval):** Priority 5, meaning one controlled live capture and manual ingestion. It needs
+its own plan, covering a committing route and its target, the provider request, and the access role. The deferred
+P4-C performance matrix, and a committed-visibility check on a disposable database, are optional follow-ups that
+would close the D-P4-1 (a) gaps.

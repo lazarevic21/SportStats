@@ -265,6 +265,8 @@ PostgreSQL runtime verification; D requires authorization or policy decisions.
 | 5 | C + D | Authorize one controlled live capture and manual ingestion. Confirm actual 380-identity coverage, source provenance, standings reconciliation, committed generation and durable checkpoint; separately verify reader output while public form remains gated. No fabricated sidecar is needed. |
 | 6 | C + D | Test correction, freshness expiry, outage, verified-empty form and cache invalidation on the verified path. Obtain explicit public activation approval. Enable only the validated profile; automate polling only after cadence/retention approval. |
 
+Status 2026-12-13: Priority 4 verified on `sportstats_test` inside rolled-back transactions (102/102 `PostgreSQLLive`). Real-commit visibility and `CommitUnknown` recovery remain unverified; see `recent-form-priority-4-runtime-verification-plan.md` (P4-4 and P4-6 records). Gates stay closed.
+
 The exact next coding slice is priority 1 after its small policy decisions. The
 runtime-access blocker need not prevent offline model work, but it prevents claims
 of durable correctness, deployment readiness or feature activation.
