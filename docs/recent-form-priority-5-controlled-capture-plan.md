@@ -511,8 +511,8 @@ Each phase stops for the user's approval. The Tech Lead is the only writer of co
 | --- | --- | --- | --- | --- | --- |
 | P5-0 | Approve this plan and D-P5-1..8 | User | No | No | P5-0 record in this document (done 2026-12-13) |
 | P5-1 | Write the scripts listed in "P5-1 scope" (P5-0 record); generate the migration script offline; offline review; pin the hashes | Tech Lead (+ database and security review, read-only) | No | No | Every script exists, hashes pinned, review findings recorded |
-| P5-2 | Create both databases, migrate them, seed football, provision the roles; user sets the passwords with `\password`; run the contracts read-only | User, in their terminal; create, migrate and seed are separate approvals per database, roles one more | Yes (DDL, seed and grants only) | No | Contracts PASS; history 5, head matches, on both databases |
-| P5-3 | Commit-gap verification on `sportstats_commit_probe` with synthetic data; **single-shot** (see R10); dropping the probe database is a separate approval. Role: `sportstats_ingest` with the same per-database grants as on the trial database. The probe harness (a new fixture plus a test-only CommitUnknown seam) is P5-3 scope (P5-0 addendum) | Tech Lead writes the tests; user runs them | Yes, probe database only | No | Commit-probe category all pass; the four D-P5-5 cases recorded |
+| P5-2 | Create both databases, migrate them, seed football, provision the roles; user sets the passwords with `\password`; run the contracts read-only | User, in their terminal; create, migrate and seed are separate approvals per database, roles one more. Run by `docs/recent-form-priority-5-p5-2-runbook.md` (steps 0-9, P5-1 addendum): a missing `postgres` database stops P5-2 at step 0 (O3); a create script that fails after `CREATE DATABASE`, or a failed migration, stops all work on that database, and drop and recreate need separate approvals (O4) | Yes (DDL, seed and grants only) | No | Contracts PASS; history 5, head matches, on both databases; contract 14 and the P4-2 contract still PASS on `sportstats_test`; the live suite still 102/102 |
+| P5-3 | Commit-gap verification on `sportstats_commit_probe` with synthetic data; **single-shot** (see R10); dropping the probe database is a separate approval. Role: `sportstats_ingest` with the same per-database grants as on the trial database. The probe harness (a new fixture plus a test-only CommitUnknown seam) is P5-3 scope (P5-0 addendum). The reader has nothing on the probe database, so the post-commit lookup uses `sportstats_ingest` in a `READ ONLY` transaction (departure 1, P5-1 addendum) | Tech Lead writes the tests; user runs them | Yes, probe database only | No | Commit-probe category all pass; the four D-P5-5 cases recorded |
 | P5-4 | Tool code (with T1), the two production changes from D-P5-3, plus **I1** from D-P5-8 and the C1 regression tests; offline tests (fakes, no provider, no DB); review | Tech Lead (+ backend and security review) | No | No | Build 0/0; offline suite green; gates-unchanged tests pass; diff review |
 | P5-5 | Dry run: `--preview` captures 5 requests, plans the bootstrap, builds the coverage request, runs CoverageValidator in memory; no commit | User, in their terminal, with no PL match in play | No (read-only transactions) | Yes, 5 | Sanitized counts only, no team names and no payload: fixtures per provider status; SCHEDULED and POSTPONED with and without `utcDate`; duration presence (absent / null / REGULAR / other) per status; CANCELLED and SUSPENDED counts; bootstrap plan counts; coverage verdict. The last line is exactly one of `committed run would pass` or `committed run would stop: <reason codes>` |
 | P5-6 | The one committed run: bootstrap, then the state row, then the combined ingest, each with its typed confirmation | User, in their terminal | Yes, trial database | Yes, 5 | Tool outcome `Published`, generation 1, checkpoint ID, batch ID |
@@ -582,18 +582,25 @@ Each phase stops for the user's approval. The Tech Lead is the only writer of co
   `sportstats_test` and fail the P4-2 contract. **Accepted 2026-12-13 as a known, bounded risk (K6 answer):**
   `sportstats_test` is not changed; `docs/sql/p5-sportstats-test-isolation-contract.sql` proves, read-only, that
   neither role holds any privilege there beyond the PUBLIC CONNECT and TEMPORARY. Found in the P5-1 security review
-  and part of the same accepted residual, to be confirmed by the user (P5-1 record, open item O1): PUBLIC also
+  and part of the same accepted residual (**accepted by the user as part of K6, O1 answer in the P5-1 addendum**): PUBLIC also
   keeps CONNECT on `postgres` and `template1` and the default EXECUTE on functions, including the large-object
   creators (`lo_creat`, `lo_create`, `lo_from_bytea`), so either role could store large objects in
   `sportstats_test`, `postgres` or `template1`, and an open session takes a connection slot. The isolation
-  contract proves cluster-wide, at each run, that neither role owns any object anywhere.
+  contract proves cluster-wide, at each run, that neither role owns any object anywhere. Contracts 10
+  (`p5-grants-contract.sql`) and 14 (`p5-sportstats-test-isolation-contract.sql`) must keep detecting it; any FAIL
+  in either stops P5-2 (runbook stop rule).
 - **R10. The commit probe is single-shot.** The synthetic scope uses the real provider IDs 2021/2502
   (`RecentFormSyntheticScope.cs`), and the writer pins competition 2021 (`CombinedIngestionOperation.cs:150`). Once
   committed, the scope cannot be seeded again in the same database. A rerun means drop and recreate, each with its own
   approval.
 - **R11. Login rules are not inspected.** Whether the server's client-authentication rules let the new roles log in
   is unknown; HBA is outside what the Tech Lead may read. If a login fails in P5-2, the user diagnoses it; no
-  server configuration is changed under this plan.
+  server configuration is changed under this plan. *O2 answer (P5-1 addendum): the user checks the rules
+  themselves at runbook step 0, before any role exists, and nothing in the login configuration is changed.*
+- **R12. Password-less login from inside the container (conditional).** Recorded as accepted residual only if
+  runbook step 0 finds a rule that lets the new roles log in without a password, and only if every such rule applies
+  to connections from inside the container (Unix socket or container loopback). Both roles still get passwords at
+  runbook step 8. A password-less rule that applies from the host stops P5-2. *Status: pending runbook step 0.*
 - **R8. Credential exposure in the user's terminal**, for example shell history. The rule in this plan applies: use
   `\password` and set environment variables in the session. The tool never echoes them.
 
@@ -625,6 +632,9 @@ P5-0 is recorded below. What remains to approve before any further work:
    before P5-2. *Answered 2026-12-13: see "P5-0 addendum, 2026-12-13: answers to K1-K8".*
 2. **The go-ahead for P5-1**, exactly as scoped in "P5-1 scope". It is offline: scripts are written and reviewed, and
    none is run. *Given 2026-12-13; the result is in "P5-1 record".*
+3. **P5-2.** O1-O4 and the departures are answered in "P5-1 addendum, 2026-12-13: answers to O1-O4 and departures".
+   The user runs P5-2 themselves, one step at a time, by `docs/recent-form-priority-5-p5-2-runbook.md`. Any stop in
+   the runbook ends P5-2 until the Tech Lead has reviewed the pasted output.
 
 Every later phase needs its own approval.
 
@@ -716,6 +726,10 @@ commit, and drops approved separately.
      only, once). `ApplySafetyVerified => false` (`:19`) and the public `ApplyAsync` throw (`:54`) stay unchanged.
      This departs from `phase-02-9g-initial-import.md:15` ("Durable commit/replay has not been executed or approved")
      and `:131`; that record, like CLAUDE.md, is not edited. E2 exists only here and covers nothing else.
+   - **E3, the third named exception (added 2026-12-13, P5-1 addendum, departure 2).** Script 14,
+     `docs/sql/p5-sportstats-test-isolation-contract.sql`, may run on `sportstats_test`, read-only (inside
+     `BEGIN TRANSACTION READ ONLY ... ROLLBACK`), as the K6 proof only. Every other P5 script still refuses
+     `sportstats_test`. E3 exists only here and covers nothing else.
 2. **Items 2-5:** fixed by a separate docs-only change with dated notes. Nothing old was deleted.
    - `recent-form-priority-4a-runtime-readiness.md`: after the disposable-target paragraph.
    - `recent-form-delivery-plan.md`: after the "PostgreSQL runtime boundary" migration paragraph, and after the
@@ -1015,3 +1029,30 @@ overload exists (P5-4); the G5 lookup code must be checked against the reader ma
   refuse to run and nothing changes.
 - **O4.** Recovery from a half-created database (unmarked, PUBLIC still has CONNECT) has no script; it would need its
   own reviewed step and approval.
+
+## P5-1 addendum, 2026-12-13: answers to O1-O4 and departures
+
+The user's answers to the open items and departures in "P5-1 record". The scripts are unchanged (their hashes in the
+P5-1 record stand). The sections these answers affect were updated in place: R9, R11, the new R12, the P5-2 and P5-3
+rows, section 9 and E3.
+
+- **Departure 1: accepted.**
+  - The create, drop and role scripts connect to the `postgres` maintenance database.
+  - `sportstats_ingest` has CONNECTION LIMIT 3.
+  - The reader has nothing on the probe database, so the P5-3 post-commit lookup uses `sportstats_ingest` in a
+    `READ ONLY` transaction.
+- **Departure 2: accepted as the named exception E3.** Script 14 only, read-only, the K6 proof only. Recorded next to
+  E1 and E2.
+- **O1: accepted as part of K6.** The large-object and `postgres`/`template1` residual is a known, bounded risk
+  (R9). Contracts 10 and 14 must keep detecting it; any FAIL there stops P5-2.
+- **O2: the user checks it, before any role exists** (runbook step 0). If any rule lets these roles log in without a
+  password from where they could connect, it is recorded as accepted residual **R12**: container-local access only,
+  and both roles still get passwords at runbook step 8. No login configuration is changed.
+- **O3: the user checks it at runbook step 0.** If the `postgres` database is missing, P5-2 stops. No workaround.
+- **O4: accepted, with a rule.** If a create script fails after `CREATE DATABASE` succeeded, stop. Nothing else is
+  run on that database. Recovery (drop and recreate) is its own reviewed and approved step.
+- **Partial migration: the same rule.** A failed migration means stop; drop and recreate need separate approvals.
+
+**Runbook.** `docs/recent-form-priority-5-p5-2-runbook.md` holds steps 0-9 for the user to run in PowerShell. Every
+file is checked against its full SHA-256 on the host and again inside the container, copied with `docker cp`, run with
+`psql -f`, and removed from the container afterwards.
