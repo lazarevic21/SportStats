@@ -1139,3 +1139,246 @@ findings table, row P2-F1.
 - No ingestion has run; `EfCombinedIngestionWriter.ApplyAsync` and the public reader still throw. E1 and E2 are not
   used yet.
 - Next: P5-3 (the commit probe on `sportstats_commit_probe`) needs its own plan review and approval.
+
+## P5-3 plan, 2026-12-14: commit probe harness (code and offline tests only)
+
+Nothing was run against a database and no provider was contacted. No production code, script, role, grant,
+configuration, migration or gate changed. The harness is three new test files; the live run is a separate step that
+the user runs after approval.
+
+### Facts (checked by the Tech Lead)
+
+1. **Creating the synthetic scope as `sportstats_ingest`.**
+   - InitialImport is **not** usable without production change 2. Its target check pins `sportstats_test` and
+     `sportstats_app` (`EfInitialImportStore.cs:189-210`, `:195`). It also guards `PreviewAsync` and
+     `ResolveFootballSportIdAsync` (`:23`, `:34`). E2 permits committing through `ApplyForSafetyVerificationAsync` on
+     the probe, but the K2 overload that would let it reach the probe is P5-4 work. **Not used.**
+   - **Route used: direct EF inserts in a test-owned transaction**, the same rows the P4 harness seeds inside its
+     rolled-back transaction (`RecentFormPostgreSqlScenarios.cs:157-166`, `RecentFormSyntheticScope.cs:110-128`),
+     here committed. That is 1 competition, 1 season, 20 teams and 20 season teams, 380 matches, the
+     competition/season/team/match external mappings and one `season_ingestion_state` row at generation 0. Every
+     statement is an `INSERT` on a table where the privilege matrix grants `sportstats_ingest` INSERT ("P5-1 record").
+     The football sport row is read and attached unchanged.
+   - **No production change is needed for P5-3.**
+2. **CommitUnknown and the recovery lookup.**
+   - **The CommitUnknown handling exists.** `commitAttempted` is set immediately before `CommitAsync`
+     (`CombinedIngestionOperation.cs:89-90`). Any exception after that gives `CommitUnknown` /
+     `authoritative_batch_lookup_required` (`:106-110`). A failed rollback or disposal afterwards gives the same
+     (`:113-126`).
+   - **The read-only lookup does not exist in production (G5).** `FindBatchAsync` needs the write lock
+     (`EfCombinedIngestionSession.cs:50-55`).
+   - For P5-3 it is built **test-only** (`CommitProbeLookup`). It runs on a fresh session as `sportstats_ingest` in
+     `SET TRANSACTION READ ONLY`, verified through `transaction_read_only = on`, and always rolls back (departure 1).
+   - It selects batches by (StateId, IdempotencyKey) or by batch id. It returns exactly one of `Committed`,
+     `NotCommitted` or `Conflict`, and it never retries.
+   - The expected fingerprint is recomputed from what the caller holds, with the operation's formula (`:41-45`). An
+     offline test proves it equals the stored value.
+   - The production lookup stays a P5-4 tool deliverable.
+3. **A fresh scope per run or per scenario is impossible without a production change.**
+   - The writer pins provider competition `2021` and season `2502`:
+     - the approval check at `CombinedIngestionOperation.cs:150-151`;
+     - the snapshot and the batch at `:237` and `:313`;
+     - the season reread at `EfCombinedIngestionSession.cs:100-111`, which uses `StandingsImportContracts.cs:9-13`.
+   - Every external-ID table has a unique `UX_<table>_identity` on (ProviderKey, IdentityScope, ExternalId)
+     (`EntityConfigurations.cs:161-163`).
+   - `season_ingestion_state` is unique per season and scope (`CanonicalPersistenceConfiguration.cs:35`), and the
+     writer accepts only TOTAL / REGULAR_SEASON / no group (`CombinedIngestionOperation.cs:150-153`).
+   - So one database holds exactly one writer-eligible scope, ever (R10).
+   - **User decision, 2026-12-14: the single-shot chain.** One scope; the four gaps run as ordered steps of one test.
+     A read-only precheck refuses before any write unless the probe is exactly as P5-2 left it. A rerun needs drop and
+     recreate, each separately approved.
+   - Identifiers inside the scope (competition, season, team, match and state UUIDs) are still random per run
+     (`RecentFormSyntheticScope.cs:35,90`).
+4. **95 versus 102 in the P5-2 step 9.2 runs (offline finding, for the record).**
+   - The live category has 94 `[GuardedPostgreSqlFact]` tests and one `[GuardedPostgreSqlTheory]` with 8
+     `InlineData` rows (`RecentFormPostgreSqlTests.cs:51-60`).
+   - With the opt-in set, the theory expands to 8 cases: 94 + 8 = 102.
+   - With it unset, the attribute sets `Skip` (`RecentFormPostgreSqlTests.cs:142-149`). xUnit 2.9.3
+     (`SportStats.IntegrationTests.csproj:12`) then reports a skipped theory as one test without enumerating its
+     data: 94 + 1 = 95.
+   - Reproduced offline on 2026-12-14 with every `SPORTSTATS_*` variable unset: `Category=PostgreSQLLive` gives
+     total 95, skipped 95.
+
+### Harness design
+
+**Files.** All in `tests/SportStats.IntegrationTests`. No existing file changed.
+- `CommitProbeDatabase.cs`: the fixture, its guards, its interceptors, `[CommitProbeFact]` and the collection.
+- `CommitProbeScenarios.cs`: the lost-response seam, the lookup, the fingerprint helper and the chain.
+- `CommitProbeTests.cs`: the live test and the offline tests.
+
+**Why the existing project, not a new one.** The seam and the chain need the internal
+`CombinedIngestionOperation`, `EfCombinedIngestionSession` and `ICombinedIngestionSession`. `InternalsVisibleTo`
+lists only `SportStats.UnitTests`, `SportStats.IntegrationTests` and `SportStats.InitialImport.Verification`
+(`src/SportStats.Infrastructure/Properties/AssemblyInfo.cs:3-5`). A new project would need a new line there, which
+is a production change. The project also already holds the synthetic scope.
+
+**Fixture guards.** The fixture (`CommitProbeDatabase`) is separate from `PostgreSqlTestDatabaseFixture`, which is
+unchanged.
+- **Opt-in:** `SPORTSTATS_RUN_COMMIT_PROBE` must be exactly `1`. It is checked by the attribute, which skips
+  otherwise, and again by `OpenAsync` before any connection object exists.
+- **Connection:** only `SPORTSTATS_PROBE_CONNECTION_STRING`. The live suite's two variables are never read.
+- **Client-side checks.** These must hold, or the connection is refused:
+  - `Database` exactly `sportstats_commit_probe` and `Username` exactly `sportstats_ingest` (ordinal comparison);
+  - one non-empty host;
+  - `Pooling=false` and `Enlist=false` written by the operator (not silently corrected);
+  - no `Options` and no `Search Path`.
+  - The fixture then forces `IncludeErrorDetail`, `LogParameters` and `PersistSecurityInfo` off and sets an
+    application name.
+- **Server-side checks**, on every new session and again inside the seed transaction before COMMIT:
+  - `current_database()`, `current_user` and `session_user` match the target;
+  - no SUPERUSER, CREATEDB, CREATEROLE, BYPASSRLS or REPLICATION;
+  - no role membership at all;
+  - the database comment equals the P5-2 marker `sportstats-p5-disposable:sportstats_commit_probe`
+    (`docs/sql/p5-probe-database-create.sql:78`).
+- **Refusal messages carry no value.** Provider exceptions are replaced, never wrapped.
+- **Defence in depth on top of the grants.** EF may never open or reopen a connection. Writer contexts admit plain
+  `SELECT`, `INSERT` into the 16 granted tables and `UPDATE` of `season_ingestion_state` / `coverage_checkpoints`
+  only. Lookup contexts admit plain `SELECT` only.
+
+**Category.** `[Trait("Category","PostgreSQLCommitProbe")]` and its own non-parallel collection.
+- It is excluded by the new offline filter `Category!=PostgreSQLLive&Category!=PostgreSQLCommitProbe` and is not
+  part of `Category=PostgreSQLLive`: verified, 95 tests and none of them a probe test.
+- **Caveat:** the older offline filter `Category!=PostgreSQLLive`, and an unfiltered `dotnet test`, still discover
+  the probe test. It is then skipped (total 443, skipped 1, verified). Even with that filter it cannot connect
+  without its own opt-in and its own connection variable.
+
+**CommitUnknown seam (test-only).** `LostCommitResponseSession` forwards every call to the real
+`EfCombinedIngestionSession`.
+- `CommitAsync` runs the real COMMIT to completion, then throws `LostCommitResponseException`.
+- It permits exactly one commit, so no blind retry is possible.
+- The operation's own catch produces `CommitUnknown`. Production code is unchanged.
+
+**Assertions.** Every assertion reads from a fresh, separately opened and verified session, never from the writing
+one. At most three probe sessions are open at once (CONNECTION LIMIT 3).
+
+### The four scenarios: one ordered chain, 28 checks
+
+The run commits three times: the seed, generation 0 to 1, and generation 1 to 2. All of it stays in
+`sportstats_commit_probe`.
+
+| Step | What happens | Acceptance (all from fresh sessions) |
+| --- | --- | --- |
+| 0. Precheck | Read-only: exactly one football sport; no competition, season, team, competition or season mapping, state or batch | Otherwise the run stops **before any write** with a value-free message |
+| Seed | One transaction inserts the synthetic scope and the generation-0 state, verifies the server identity inside the transaction, then commits | `seed_visible_from_fresh_session`: state generation 0 with no pointers; 20 season teams, 380 matches, 20 team and 380 match mappings |
+| Gap 1: visibility after a real COMMIT | Session B (contender) is opened and verified first and stays idle. Session A runs the real operation with the real session: request `p5-probe-publication-1`, baseline 0 | A returns `Published`, generation 1, with a checkpoint. A fresh session sees: generation 1; current and baseline pointers on that checkpoint; checkpoint complete, reconciled, 380 expected, not invalidated; batch `Published` 0→1 with the expected fingerprint; 380 members; 380 versions; 22 finished; 20 standing rows (9 checks) |
+| Gap 2: stale baseline after another session's committed publication (not lock contention) | B, opened before A's commit but with no transaction yet, runs `p5-probe-stale-contender` at baseline 0 | `StaleGeneration`, `recapture_required`, generation 1. A fresh session sees no batch for that key or id, still 1 batch, generation 1 and the same pointer. The lookup for the stale request says `NotCommitted` (3 checks) |
+| Gap 3: CommitUnknown recovery | Session A2 runs `p5-probe-publication-2-lost-response` at baseline 1 (unchanged fields, generation 2) through the seam. No retry | Caller sees `CommitUnknown` / `authoritative_batch_lookup_required` with no generation or checkpoint; exactly one commit call, and the real COMMIT returned; the seam's staged fingerprint equals the recomputed one. A fresh read-only lookup gives `Committed`, exactly one row, 1→2 `Published`. Controls: an unsent key gives `NotCommitted`; a wrong fingerprint gives `Conflict`. A fresh session sees generation 2, the pointer on the generation-2 checkpoint (batch 5103), the baseline still on generation 1, and generation 1 invalidated with successor generation 2 and reason `superseded_by_reconciled_capture` (8 checks) |
+| Gap 4: durability after closing and reconnecting | Every probe session is disposed (non-pooled; pools cleared). A new session is opened | No other `sportstats_ingest` session open (`pg_stat_activity`, polled up to 5 s). Generation 2; two `Published` batches 0→1 and 1→2 with their fingerprints; the lifecycle chain; 760 versions and 760 members; 2 snapshots and 40 standing rows; seed identities intact (7 checks) |
+
+The test passes only with 0 failed checks and exactly 28 checks run.
+
+**Offline proof of the parts that can be checked without a database** (92 offline tests in total):
+- the generation-2 publication with unchanged fields is `Published` (an in-memory session with the generation-1
+  predecessors and manifest);
+- a stale baseline stages nothing;
+- the seam reports `CommitUnknown` after exactly one commit, also when the rollback afterwards fails;
+- the lookup classification;
+- the fingerprint equality;
+- every guard;
+- the public gates.
+
+### What stays unverified after P5-3
+
+- Durability across a **server restart** (only close-and-reconnect is covered).
+- A stale contender that is **blocked on the lock** while A commits. B is open before A's commit but runs after it;
+  P4 covered lock waits only with rollback.
+- A **real** lost response (a broken network or connection). The seam simulates it after a successful COMMIT, so a
+  COMMIT that never reached the server is shown only through the `NotCommitted` controls.
+- The production lookup and tool (G5, P5-4), InitialImport on the probe (K2/E2), the reader role,
+  `ReadCoreAsync` on committed data (E1 is for the trial only), real provider data and performance.
+- Transport: `SslMode` is not constrained. Over the published port the password exchange is SCRAM (R12, route C), but
+  the session itself may be unencrypted. Accepted as local-only (security review m4).
+- `pg_stat_activity` in gap 4 counts `sportstats_ingest` sessions on the probe database only. Keep no other session
+  of that role open on the probe during the run.
+
+### Live run (user, after approval)
+
+Run it once, in one PowerShell session, from the worktree, at the approved commit.
+
+```powershell
+git rev-parse --short HEAD          # must be the approved commit
+git status --short                  # must be empty
+Remove-Item Env:SPORTSTATS_RUN_POSTGRES_TESTS, Env:SPORTSTATS_TEST_CONNECTION_STRING, Env:PGOPTIONS -ErrorAction SilentlyContinue
+$env:SPORTSTATS_RUN_COMMIT_PROBE = '1'
+$probeSecret = Read-Host -AsSecureString 'sportstats_ingest password'
+$probePlain = [System.Net.NetworkCredential]::new('', $probeSecret).Password
+$env:SPORTSTATS_PROBE_CONNECTION_STRING = "Host=127.0.0.1;Port=55432;Database=sportstats_commit_probe;Username=sportstats_ingest;Pooling=false;Enlist=false;Password='" + ($probePlain -replace "'", "''") + "'"
+Remove-Variable probePlain, probeSecret
+try {
+    dotnet test tests/SportStats.IntegrationTests/SportStats.IntegrationTests.csproj -c Release --filter "Category=PostgreSQLCommitProbe" --logger "console;verbosity=detailed" | Tee-Object -FilePath .local/p5-3-commit-probe-run.txt
+    "exit=$LASTEXITCODE"
+} finally {
+    # Runs even after Ctrl+C or an error: no opt-in and no password-bearing string stay in the session.
+    Remove-Item Env:SPORTSTATS_RUN_COMMIT_PROBE, Env:SPORTSTATS_PROBE_CONNECTION_STRING -ErrorAction SilentlyContinue
+}
+```
+
+- Do not echo or paste either variable. The `finally` block removes both even when the run is interrupted. The capture
+  file is under the ignored `.local/`. The test output contains
+  only check names, dispositions and counts.
+
+**Expected result:**
+- `Passed!  - Failed: 0, Passed: 1, Skipped: 0, Total: 1` for `SportStats.IntegrationTests.dll`;
+- 28 `PASS` lines and no `FAIL` line;
+- `checks=28 failed=0`;
+- the line `exit=0`.
+
+**Stop rules:**
+- Any other result: stop. **Do not rerun.** The precheck would refuse anyway once anything was written.
+- Paste the `Passed!`/`Failed!` line, the `PASS`/`FAIL`/`NOTE` lines and the exit code.
+- An aborted run prints `FAIL aborted_at_<step>:<exception type>[:<SQLSTATE>]` after the checks it reached. `precheck` means
+  nothing was written.
+- If the seed committed and a later step failed, the probe is used up: the precheck refuses every rerun.
+- Any later failure leaves partial synthetic data in the probe, which cannot be deleted (R10). Recovery is drop and
+  recreate, each with its own approval.
+
+### Review and offline verification (2026-12-14)
+
+Two read-only reviews were run: security-engineer, and backend-engineer for the live-path mechanics. Neither found a
+blocker.
+
+**Fixed in the harness:**
+- **Security.**
+  - The runbook removes both probe variables in `finally` (M2).
+  - A cancelled open is replaced by a value-free cancellation (m1).
+  - The server check also requires `current_setting('role') = 'none'`, and the runbook removes `PGOPTIONS` (m2).
+  - Doc comments are accurate about discovery (m3).
+  - The guard tests use a fake-password literal that does not look like a real secret (n2).
+  - The `pg_stat_activity` count is limited to the probe database (n3).
+- **Backend.**
+  - An aborted chain still returns its evidence with an `aborted_at_<step>` failure (M1).
+  - The `pg_stat_activity` scope (M2, same fix as n3).
+  - Runbook wording for the used-up probe (M3) and for the stale case being a stale baseline, not lock contention (N1).
+- **Accepted:** the client allow-list is defence in depth only, and the grants decide.
+- **Accepted by the user, 2026-12-14:** `SslMode` is unconstrained (security m4, listed above). Local-only.
+
+**Open for the user (security M1).**
+- CLAUDE.md's offline routine unsets only the two live-suite variables and runs unfiltered or with
+  `Category!=PostgreSQLLive`. Either one discovers the probe test, which is then skipped without its own opt-in.
+- If `SPORTSTATS_RUN_COMMIT_PROBE` and `SPORTSTATS_PROBE_CONNECTION_STRING` were both left set in a shell, such a
+  run would execute the probe.
+- The precheck makes a second execution refuse once anything was written.
+- Changing CLAUDE.md, to the new filter and to unsetting all `SPORTSTATS_*` variables, needs the user's approval.
+  It is not made here.
+
+**Flaky test found and contained.** `ApiStartupTests` startup-failure cases intermittently failed (2 of about 9 full
+runs) with `ObjectDisposedException` from `WebApplicationFactory`'s `DeferredHost.StartAsync`. That is a timing race
+in the existing tests. It did not appear in 5 runs without the probe tests. The probe's CPU-heavy offline tests now
+run in their own non-parallel collection: 10 of 10 runs green afterwards. `ApiStartupTests` is unchanged; the race
+itself is pre-existing and not fixed here.
+
+**Known issue KI-1 (user decision 2026-12-14: a separate follow-up task, not fixed in P5-3).** The `ApiStartupTests`
+startup-failure cases (`InvalidServiceNamePreventsStartup`, `OverlongConfigurationFailsWithoutEchoingItsValue`) are
+flaky under CPU load: a `WebApplicationFactory` timing race, `ObjectDisposedException` in
+`DeferredHost.StartAsync`, 2 of about 9 full offline runs before the containment.
+
+**Offline results.** Every `SPORTSTATS_*` variable was unset.
+
+| Command | Result |
+| --- | --- |
+| `dotnet build SportStats.slnx -c Release` | 0 warnings, 0 errors |
+| `dotnet test SportStats.slnx -c Release --filter "Category!=PostgreSQLLive&Category!=PostgreSQLCommitProbe"` | integration 447 passed / 0 failed / 0 skipped (355 before P5-3, plus 92 new); unit 1819 passed / 0 failed |
+| Discovery only, `Category=PostgreSQLCommitProbe` | total 1, skipped 1 (no connection) |
+| Discovery only, `Category=PostgreSQLLive` | total 95, skipped 95, no probe test (no connection) |
+
+`git diff --check` is clean. Changed: this document; new: the three `CommitProbe*.cs` files. No other file changed.
