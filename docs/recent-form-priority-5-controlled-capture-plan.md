@@ -1293,11 +1293,15 @@ The test passes only with 0 failed checks and exactly 28 checks run.
 
 ### Live run (user, after approval)
 
-Run it once, in one PowerShell session, from the worktree, at the approved commit.
+Run it once, in one PowerShell session, from the worktree (`.local/complete-standings`), at commit `8fc9792`
+(`8fc97921577b52a2df5831911c1f59405ca38926`). The probe code is from `86661db`; `8fc9792` changes only CLAUDE.md. The plan
+document may show as modified: it holds the uncommitted reset plan, which is committed later together with the run
+record. Any other modified or untracked file means stop.
 
 ```powershell
-git rev-parse --short HEAD          # must be the approved commit
-git status --short                  # must be empty
+git rev-parse --short HEAD          # must print: 8fc9792
+git status --short                  # must print exactly one line: " M docs/recent-form-priority-5-controlled-capture-plan.md"
+git diff --quiet HEAD -- src tests tools; "code-unchanged=$LASTEXITCODE"   # must print: code-unchanged=0
 Remove-Item Env:SPORTSTATS_RUN_POSTGRES_TESTS, Env:SPORTSTATS_TEST_CONNECTION_STRING, Env:PGOPTIONS -ErrorAction SilentlyContinue
 $env:SPORTSTATS_RUN_COMMIT_PROBE = '1'
 $probeSecret = Read-Host -AsSecureString 'sportstats_ingest password'
@@ -1331,6 +1335,27 @@ try {
 - If the seed committed and a later step failed, the probe is used up: the precheck refuses every rerun.
 - Any later failure leaves partial synthetic data in the probe, which cannot be deleted (R10). Recovery is drop and
   recreate, each with its own approval.
+
+**Reset plan if the run fails (pre-agreed with the user, 2026-12-14; approved in principle).**
+1. **Diagnose first, from `.local/p5-3-commit-probe-run.txt` only.** Use the `PASS`/`FAIL`/`NOTE` lines and any
+   `aborted_at_<step>` line. There is no rerun and no database inspection by the Tech Lead. If the cause is in the
+   harness or code, the fix follows the usual way: a proposal, the user's approval, offline verification, a commit.
+2. **Then the Tech Lead prepares a short reset runbook from the existing reviewed scripts only.** No new SQL; the
+   hashes are those of the P5-1 record and are rechecked on the host and in the container before each step, as in
+   P5-2:
+   - drop the probe: script 13 `p5-probe-database-drop.sql` (`b125c821...5320`);
+   - create the probe: script 2 `p5-probe-database-create.sql` (`d63920b2...1c06`);
+   - migrate: script 3 `p5-migrate-precondition.sql` (`de1d1a15...2662`) and the BOM-stripped migration
+     (`10080f80...4c6d`) in one psql call, then the catalog contract, script 5 (`65784a97...286a`);
+   - seed: script 6 `p5-football-sport-seed.sql` (`1fcfeb2d...129e`);
+   - grants: script 9 `p5-grants-provision.sql` (`7b5abeae...98d3`), then contract 10 `p5-grants-contract.sql`
+     (`c9b37b21...10a1`, expecting 42 entries on the probe), and contract 14 (`68d0e9da...c328`) on
+     `sportstats_test` as the unchanged-isolation check.
+3. **The user runs every step and approves the drop at the moment it happens.** Script 13's header says "only
+   after P5-8 is recorded"; this pre-agreed reset is a named departure from that rule, for the probe only. The
+   trial database, the roles and their passwords, and `sportstats_test` are not touched. The probe gets a new
+   database with the same grants; `sportstats_ingest`'s password is unchanged.
+4. A second probe run after a reset needs its own go-ahead.
 
 ### Review and offline verification (2026-12-14)
 
@@ -1382,3 +1407,156 @@ flaky under CPU load: a `WebApplicationFactory` timing race, `ObjectDisposedExce
 | Discovery only, `Category=PostgreSQLLive` | total 95, skipped 95, no probe test (no connection) |
 
 `git diff --check` is clean. Changed: this document; new: the three `CommitProbe*.cs` files. No other file changed.
+
+## P5-3 record, 2026-12-14: commit probe run
+
+The user ran the live-run section once, in their own PowerShell session, and pasted the output. The Tech Lead
+connected to nothing and compared the paste with the expected result. Credentials were entered only through
+`Read-Host`; none appears in the paste or here. Paths are sanitized to `<home>`.
+
+**Result: P5-3 passed. The four P4-6 commit gaps are closed on PostgreSQL.**
+- `CommitProbePostgreSqlTests.SingleShotChainClosesTheFourCommitGaps` passed in 5 s.
+- `Test Run Successful`, total 1, passed 1, and `exit=0`.
+- `checks=28 failed=0`: 28 `PASS` lines (seed 1, gap 1 9, gap 2 3, gap 3 8, gap 4 7) and no `FAIL` line.
+
+| Gap | Evidence (from the paste) |
+| --- | --- |
+| Precheck and seed | `NOTE precheck: probe untouched`; `PASS seed_visible_from_fresh_session` |
+| 1. Visibility after a real COMMIT | `PASS gap1_writer_returned_published`, then 8 `PASS` from a fresh session: generation 1, pointers, complete checkpoint, published batch with the expected fingerprint, 380 members, 380 versions, 22 finished, 20 standing rows |
+| 2. Stale after another session's committed publication | `NOTE ... disposition=StaleGeneration reason=recapture_required generation=1`; `PASS` nothing written by the contender; lookup `NotCommitted` |
+| 3. CommitUnknown recovery | `NOTE ... disposition=CommitUnknown reason=authoritative_batch_lookup_required commitCalls=1 realCommitReturned=True rollbackAfterCommitFailed=True`; `NOTE gap3 lookup: outcome=Committed rows=1`; `PASS` for exactly one real commit, the fingerprint, `Committed`, the `NotCommitted` and `Conflict` controls, state at generation 2, generation 1 superseded |
+| 4. Durability after closing all sessions and reconnecting | `PASS` no other probe session open; generation 2; two published batches; the lifecycle chain; 760 versions and members; 2 snapshots and 40 rows; seed identities intact |
+
+**Observations.**
+- `rollbackAfterCommitFailed=True`: the rollback attempted after the real COMMIT failed, as the backend review
+  predicted. The operation still reported `CommitUnknown` (`CombinedIngestionOperation.cs:113-126`).
+- The paste lacks the `NOTE gap1 writer: ...` line, and the summary is the detailed logger's "Test Run Successful"
+  block, not the `Passed!` one-liner. The user's console copy is known to drop lines. The capture file
+  `.local/p5-3-commit-probe-run.txt` holds the full output. `PASS gap1_writer_returned_published` and the check
+  count prove the step.
+- **Deviation (user's answer, 2026-12-14): the pre-checks cannot be confirmed.** The output of the three
+  precondition lines (HEAD `8fc9792`, `git status`, `code-unchanged=0`) was not pasted. The build lines show only
+  that the worktree's projects were built. HEAD was `8fc9792` and the tree held only the plan document change when
+  the runbook was handed over; nothing proves which state the run used.
+
+**State after P5-3.**
+- `sportstats_commit_probe` now holds, permanently:
+  - one synthetic PL 2026 scope;
+  - its state at generation 2;
+  - two published batches, `p5-probe-publication-1` and `p5-probe-publication-2-lost-response`;
+  - two checkpoints, generation 1 superseded;
+  - 760 match versions;
+  - 2 standing snapshots.
+- The probe is used up (single-shot, R10). The reset plan above was not needed.
+- No change to `sportstats_ingest_trial`, `sportstats_test`, the roles, the grants or any gate.
+- Still unverified: a server restart, a contender blocked on the lock, a real network loss, and the production
+  lookup and tool (P5-4).
+- **Next: P5-4** (tool code, the D-P5-3 production changes and I1), with its own plan and approval.
+- KI-1 (flaky `ApiStartupTests`) remains open as a separate follow-up.
+
+## P5-9 plan (added 2026-12-14): show the trial data locally
+
+**Plan only.** Nothing here is written, run or approved yet beyond adding the phase. It comes after P5-7 has verified
+the trial batch, and it must finish before the trial database is dropped (P5-8 retention). It is local-only: no
+deployment, no publication of provider data, no change to any gate. Public Recent Form stays closed: the standings
+response hard-codes `recentForm` as unavailable (`StandingsContracts.cs`, `RecentForm => new("unavailable", ...)`).
+
+### Facts (checked by the Tech Lead, read-only)
+
+- **What the read API queries.** Five endpoints, `Program.cs:45-49`. Their readers touch exactly seven relations:
+  `platform.sports`, `platform.competitions`, `platform.seasons`, `football.teams`, `football.matches`,
+  `football.standing_snapshots` and `football.standing_rows`.
+  - Sources: `EfCompetitionReader.cs:29-32`, `EfCompetitionSeasonReader.cs`, `EfTeamReader.cs:27`,
+    `EfMatchReader.cs:27-44`, `EfStandingsReader.cs:38-50`.
+- **`sportstats_trial_reader` cannot serve the API.** It has no SELECT on `football.teams` or `football.matches`
+  (privilege matrix, "P5-1 record").
+- **What the screens will show.**
+  - Matches come from canonical `football.matches`: status and scores as they were at the P5-6 bootstrap, create-only
+    (R2). They are not from the ingested `match_versions`, so later results are not visible there.
+  - Standings come from the latest PL 2026 snapshot (`EfStandingsReader.cs:38-39`), i.e. the P5-6 batch's snapshot.
+    The response labels `pointsAuthority`, `coverage` and `freshness` as `unverified`.
+- **Connection.**
+  - The API reads `ConnectionStrings:SportStats` (`DatabaseConnectionString.cs:11-37`; it requires host, database
+    and username).
+  - User secrets are enabled with `UserSecretsId` `SportStats-Api-local-development` (`SportStats.Api.csproj:3`).
+    That id is shared by every worktree and branch on this machine.
+  - The launch profile is `http://localhost:5080`, Development (`launchSettings.json`).
+  - The API never migrates and has no database health check.
+- **Frontend.** `phase/03-frontend` (worktree `.local/phase03-frontend`) is in API mode with `?source=api`.
+  - It calls `/api` on the same origin (`frontend/src/api/client.ts`, `createApiClient('/api')`).
+  - `vite.config.ts` has no proxy, and its README (lines 93-96) says a separately authorized environment must serve
+    or proxy `/api`. The API has no CORS configuration.
+- **The two branches.** They diverge at `f3d7bc6` (the read APIs). Since then, `phase/complete-standings` changed
+  the standings response: optional statistics, `statisticsAvailability`, `recentForm`, and the snapshot labels.
+  - The frontend contract already declares these fields as optional (`frontend/src/api/contracts.ts:12-29`).
+  - The other endpoints' contracts are unchanged.
+  - So the API from `phase/complete-standings` and the frontend from `phase/03-frontend` should be compatible
+    without a merge. This is to be confirmed in P5-9c.
+
+### Decisions for the user
+
+**D-P5-9-1. Read account for the API. Recommended: (a).**
+- **(a) A new role, `sportstats_trial_api`.**
+  - Attributes: LOGIN, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOREPLICATION, NOBYPASSRLS, NOINHERIT, no memberships,
+    PASSWORD NULL until the user sets it.
+  - CONNECTION LIMIT 5; the API's connection string caps its pool at `Maximum Pool Size=4`.
+  - Grants: CONNECT on `sportstats_ingest_trial` only; USAGE on `platform` and `football`; SELECT on exactly the
+    seven relations above. Nothing on the probe, nothing on `sportstats_test`, no write of any kind.
+  - Scripts, in the P5-1 pattern (precondition and postcondition DO blocks, value-free errors, ASCII/LF, pinned
+    hashes, the user runs them):
+    - role create;
+    - grants provision on the trial database;
+    - a read-only grants contract (exact ACL, 7 relations, nothing owned, no memberships);
+    - grants rollback;
+    - role drop.
+  - **Isolation contract 14 must also cover the new role**, since roles are cluster-wide (R9). That means a revised
+    version with a new hash, reviewed like P2-F1.
+  - The verification role keeps its narrow purpose.
+- **(b) Grant `sportstats_trial_reader` SELECT on `football.teams` and `football.matches`.** Fewer scripts, but:
+  - contract 10 changes (60 entries become 62);
+  - the P5-7 verification role would also serve a pooled, long-running API.
+  - Not recommended.
+
+**D-P5-9-2. How the API gets the connection. Recommended: (a).**
+- **(a) User secrets, as requested**, set and removed by the user in their own terminal:
+  - `dotnet user-secrets set "ConnectionStrings:SportStats" "<value>" --project src/SportStats.Api`, with the
+    password read through `Read-Host -AsSecureString` as in P5-3;
+  - afterwards, `dotnet user-secrets remove "ConnectionStrings:SportStats" --project src/SportStats.Api`.
+  - Risks:
+    - The store is plain JSON under the user profile.
+    - The id is shared with every worktree, so an API started from another branch while the secret is set would
+      also reach the trial database (read-only through this role).
+    - Setting it overwrites any existing value. The user checks that first, themselves; the Tech Lead never reads
+      it.
+- **(b) Session-only:** `$env:ConnectionStrings__SportStats`, set in the one PowerShell session that runs the API.
+  Nothing persists, and it goes away with the session. Offered as an alternative.
+
+**D-P5-9-3. Bringing the two branches together. Recommended: (a).**
+- **(a) No merge. Run each from its own worktree.**
+  - The API: `dotnet run --project src/SportStats.Api --launch-profile http` in `.local/complete-standings`.
+  - The frontend: Vite in `.local/phase03-frontend/frontend`, with a dev-only proxy `/api -> http://localhost:5080`
+    so the app stays same-origin and the API needs no CORS.
+  - The proxy is either a local, untracked Vite config under `.local/` (no commit) or a small dev-only
+    `server.proxy` change on `phase/03-frontend`. The second is a frontend change with its own approval and its own
+    offline frontend checks.
+- **(b) Merge `phase/03-frontend` and `phase/complete-standings` into one branch first.** This is the normal
+  integration through `dev` (README branch workflow), a separate task with its own conflict review. Not needed to
+  look at the data, and not recommended inside P5.
+
+### Steps
+
+| Step | Who | What | Connects | Acceptance |
+| --- | --- | --- | --- | --- |
+| P5-9a | Tech Lead | Write and review the role, grants, contract and rollback scripts, and revised contract 14, offline; pin hashes; write the runbook | No | Static checks; security and database review; hashes recorded |
+| P5-9b | User | Create the role; provision grants on the trial database; run the grants contract and contract 14 on `sportstats_test`; set the password with `\password` | Yes (DDL and grants only) | Contracts PASS; `sportstats_test` unchanged (P4-2 contract PASS) |
+| P5-9c | User | Set the connection (D-P5-9-2); start the API; check `/health`, `/api/competitions`, `/api/competitions/{id}/seasons`, `/api/teams`, `/api/matches?seasonId=...` and `/api/seasons/{id}/standings` | Yes (SELECT only) | 1 competition (PL), the 2026 season, 20 teams, 380 matches, 20 standing rows with the `unverified` labels; no 5xx; no connection value in logs |
+| P5-9d | User | Start the frontend with the proxy (D-P5-9-3); browse in API mode (`?source=api`) | Through the API only | Competitions, season, standings and matches render from the trial data; no demo fallback; Recent Form shows as unavailable |
+| P5-9e | User, then Tech Lead | Stop both; remove the secret or variable; record the results | No | Record in this document. Role rollback and drop are separate approvals, after P5-8 at the latest |
+
+### Risks
+
+- Real provider data is shown locally. No hosting, screenshots or publication beyond what the user decides.
+- Match status and scores are bootstrap values (R2). The UI may look outdated compared with the ingested versions;
+  that is expected until Priority 6.
+- The shared user-secrets id (D-P5-9-2).
+- A third cluster-wide role extends the R9 residual. It is covered only if contract 14 is extended.
