@@ -156,11 +156,16 @@ checks(ord, check_name, ok, detail) AS (
            AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_shdepend s
                             WHERE s.refclassid = 'pg_catalog.pg_authid'::pg_catalog.regclass
                               AND s.refobjid IN (SELECT oid FROM p5_roles)
-                              AND (s.deptype <> 'a'
-                                OR s.dbid NOT IN (SELECT d.oid FROM pg_catalog.pg_database d
-                                                   WHERE d.datname IN ('sportstats_ingest_trial', 'sportstats_commit_probe')))),
+                              AND NOT (s.deptype = 'a'
+                                AND (s.dbid IN (SELECT d.oid FROM pg_catalog.pg_database d
+                                                 WHERE d.datname IN ('sportstats_ingest_trial', 'sportstats_commit_probe'))
+                                  OR (s.dbid = 0
+                                      AND s.classid = 'pg_catalog.pg_database'::pg_catalog.regclass
+                                      AND s.objid IN (SELECT d.oid FROM pg_catalog.pg_database d
+                                                       WHERE d.datname IN ('sportstats_ingest_trial', 'sportstats_commit_probe')))))),
          'cluster-wide (pg_shdepend, every database including postgres and template1): neither role owns any object, '
-           || 'and privileges are held only in sportstats_ingest_trial and sportstats_commit_probe'
+           || 'and privileges are held only in sportstats_ingest_trial and sportstats_commit_probe, including their '
+           || 'database CONNECT grants, which PostgreSQL records as shared dependencies with dbid 0'
 )
 SELECT ord AS check_id, check_name AS name, CASE WHEN ok IS TRUE THEN 'PASS' ELSE 'FAIL' END AS status, detail
 FROM checks

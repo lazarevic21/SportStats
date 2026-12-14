@@ -918,7 +918,7 @@ approval. Hashes are SHA-256 of the working-tree bytes (LF, no BOM); recompute t
 | 11 | `p5-grants-rollback.sql` | 115 | `b5594ebd895e6dee74d405b204941bd3d815956a9999fa451bb1da1554c838c1` | target | Yes |
 | 12 | `p5-trial-database-drop.sql` | 76 | `306bc5b605a1b48d8bc80189f4791544d562c71a714f4bd683369e99c185d25d` | `postgres` | Yes |
 | 13 | `p5-probe-database-drop.sql` | 76 | `b125c821af730b6572b2c95bff4bac61cb816eefc6dee3feb2bc5e5e693c5320` | `postgres` | Yes |
-| 14 | `p5-sportstats-test-isolation-contract.sql` (new, K6) | 172 | `5a042fce0b8ff71daa06b89f221d3f892b83a62795b87287dca63e220a2f87f2` | `sportstats_test` | No (read-only) |
+| 14 | `p5-sportstats-test-isolation-contract.sql` (new, K6; row 10 revised 2026-12-14, finding P2-F1) | 177 | `68d0e9dab1527ae529ce52dd99b02b590cf1db9753d2761849587a1ef741c328` | `sportstats_test` | No (read-only) |
 
 "target" means `sportstats_ingest_trial` or `sportstats_commit_probe`; each such script refuses every other database.
 The operator is always `sportstats_test` (superuser owner), checked as `current_user = session_user`.
@@ -1000,6 +1000,7 @@ key checks run as the table owner and need no grant; `pg_advisory_xact_lock` and
 | D-m2 | minor | function checks | PUBLIC has EXECUTE on functions by default, so any function in `public` would fail the check without a P5 grant | Effective EXECUTE checked only in `platform`/`football`; elsewhere explicit grants (row 6 / check 12) |
 | D-n4 | nit | drop scripts | `pg_stat_activity` lists autovacuum workers | Guard counts `backend_type = 'client backend'` only; `DROP DATABASE` stops autovacuum itself |
 | D-n6 | nit | catalog contract header | Derivation note was inexact | Corrected; the PG17 notes from F3 are kept |
+| P2-F1 (found in P5-2, 2026-12-14) | major (false FAIL, stops P5-2) | `p5-sportstats-test-isolation-contract.sql`, row 10 `cluster_wide_dependencies` | Row 10 allowed ACL dependencies (`deptype = 'a'`) only when `pg_shdepend.dbid` was a P5 database. A `GRANT CONNECT ON DATABASE` is recorded on the database object itself, in the shared catalog `pg_database`, so with `dbid = 0`. After runbook step 7 (grants), row 10 therefore failed (7e). Introduced with the S-M1 fix; missed because both reviews ran before that fix. Confirmed by one read-only `pg_shdepend` query (user, 2026-12-14): all 9 rows `a`; 3 shared rows, all `pg_database`, objects ingest->trial, ingest->probe, reader->trial; all other rows `pg_class`/`pg_namespace` in the P5 databases; `pg_class` 23 per database for ingest (17 table-level + 6 column-level: column grants are separate `pg_shdepend` rows), 15 for the reader; `pg_namespace` 2. | Contract bug, not a privilege problem. Row 10 now also allows `deptype = 'a'` rows with `dbid = 0`, `classid = pg_database` and the object one of the two P5 databases; everything else still fails. Only that condition and its detail text changed. Hash `5a042fce...2f87f2` (172 lines; the version run at runbook step 6, where row 10 correctly passed with no grants) -> `68d0e9da...41c328` (177 lines). Rerun of 7e only, approved by the user. |
 
 Verified by both reviewers, not changed: syntax of every DO body; transaction boundaries; `aclexplode`, MAINTAIN
 (PG17), `has_column_privilege` overload, `regclass` rendering under `search_path = pg_catalog`, `pg_shdepend` types,

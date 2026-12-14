@@ -98,11 +98,15 @@ $LASTEXITCODE
 | `docs\sql\p5-roles-create.sql` | `e123a18d8dcee768f18a27f7754591416672fa74ca18aa089f1291bb801fe9ea` |
 | `docs\sql\p5-grants-provision.sql` | `7b5abeaefe1c2344b728a0e6cabbef00dba499fd125b78ac1230b721d34098d3` |
 | `docs\sql\p5-grants-contract.sql` | `c9b37b21e66deb10cfe6c5616f1c9ff779aba54e9c9a73e033ea307631e410a1` |
-| `docs\sql\p5-sportstats-test-isolation-contract.sql` | `5a042fce0b8ff71daa06b89f221d3f892b83a62795b87287dca63e220a2f87f2` |
+| `docs\sql\p5-sportstats-test-isolation-contract.sql` | `68d0e9dab1527ae529ce52dd99b02b590cf1db9753d2761849587a1ef741c328` |
 | `docs\sql\postgres-test-app-canonical-grants-contract.sql` (P4-2 contract) | `293a9363ad1f220ee53159afb98464e7cebf25e4eecfed3a0c7a03ac1e81056b` |
 | `docs\sql\recent-form-f3-pg17-catalog-contract.sql` (F3 contract, head baseline) | `1c61b045a10cfd4ee32b46fe4b106dd18d12aca6072a72a29f84fa2a9bdc6445` |
 
 The rollback and drop scripts (8, 11, 12, 13) are not part of P5-2 and are not used here.
+
+**Revision 2026-12-14 (finding P2-F1 in the plan):** script 14 row 10 was fixed after step 7e failed on a contract bug.
+Its hash changed from `5a042fce0b8ff71daa06b89f221d3f892b83a62795b87287dca63e220a2f87f2` (the version run at step 6) to
+the value above. Only step 7e is rerun with the new version, then steps 8 and 9 as written.
 
 ---
 
@@ -139,7 +143,7 @@ $expected = [ordered]@{
   'docs\sql\p5-roles-create.sql' = 'e123a18d8dcee768f18a27f7754591416672fa74ca18aa089f1291bb801fe9ea'
   'docs\sql\p5-grants-provision.sql' = '7b5abeaefe1c2344b728a0e6cabbef00dba499fd125b78ac1230b721d34098d3'
   'docs\sql\p5-grants-contract.sql' = 'c9b37b21e66deb10cfe6c5616f1c9ff779aba54e9c9a73e033ea307631e410a1'
-  'docs\sql\p5-sportstats-test-isolation-contract.sql' = '5a042fce0b8ff71daa06b89f221d3f892b83a62795b87287dca63e220a2f87f2'
+  'docs\sql\p5-sportstats-test-isolation-contract.sql' = '68d0e9dab1527ae529ce52dd99b02b590cf1db9753d2761849587a1ef741c328'
   'docs\sql\postgres-test-app-canonical-grants-contract.sql' = '293a9363ad1f220ee53159afb98464e7cebf25e4eecfed3a0c7a03ac1e81056b'
   'docs\sql\recent-form-f3-pg17-catalog-contract.sql' = '1c61b045a10cfd4ee32b46fe4b106dd18d12aca6072a72a29f84fa2a9bdc6445'
 }
@@ -387,7 +391,7 @@ Expected: no output, exit code `0`. The roles have no password yet (PASSWORD NUL
 
 Then contract 14 (named exception E3: read-only, on `sportstats_test`):
 ```powershell
-$f = 'docs\sql\p5-sportstats-test-isolation-contract.sql'; $n = 'p5-sportstats-test-isolation-contract.sql'; $h = '5a042fce0b8ff71daa06b89f221d3f892b83a62795b87287dca63e220a2f87f2'
+$f = 'docs\sql\p5-sportstats-test-isolation-contract.sql'; $n = 'p5-sportstats-test-isolation-contract.sql'; $h = '68d0e9dab1527ae529ce52dd99b02b590cf1db9753d2761849587a1ef741c328'
 ```
 Run Procedure S, then Procedure R with `-d sportstats_test` and `/tmp/p5/p5-sportstats-test-isolation-contract.sql`.
 Expected:
@@ -409,7 +413,7 @@ $f = 'docs\sql\p5-grants-provision.sql'; $n = 'p5-grants-provision.sql'; $h = '7
 $f = 'docs\sql\p5-grants-contract.sql'; $n = 'p5-grants-contract.sql'; $h = 'c9b37b21e66deb10cfe6c5616f1c9ff779aba54e9c9a73e033ea307631e410a1'
 ```
 ```powershell
-$f = 'docs\sql\p5-sportstats-test-isolation-contract.sql'; $n = 'p5-sportstats-test-isolation-contract.sql'; $h = '5a042fce0b8ff71daa06b89f221d3f892b83a62795b87287dca63e220a2f87f2'
+$f = 'docs\sql\p5-sportstats-test-isolation-contract.sql'; $n = 'p5-sportstats-test-isolation-contract.sql'; $h = '68d0e9dab1527ae529ce52dd99b02b590cf1db9753d2761849587a1ef741c328'
 ```
 ```powershell
 $f = 'docs\sql\postgres-test-app-canonical-grants-contract.sql'; $n = 'postgres-test-app-canonical-grants-contract.sql'; $h = '293a9363ad1f220ee53159afb98464e7cebf25e4eecfed3a0c7a03ac1e81056b'
