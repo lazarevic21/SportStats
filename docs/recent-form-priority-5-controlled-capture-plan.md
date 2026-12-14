@@ -600,7 +600,9 @@ Each phase stops for the user's approval. The Tech Lead is the only writer of co
 - **R12. Password-less login from inside the container (conditional).** Recorded as accepted residual only if
   runbook step 0 finds a rule that lets the new roles log in without a password, and only if every such rule applies
   to connections from inside the container (Unix socket or container loopback). Both roles still get passwords at
-  runbook step 8. A password-less rule that applies from the host stops P5-2. *Status: pending runbook step 0.*
+  runbook step 8. A password-less rule that applies from the host stops P5-2. *Status: applies (runbook step 0.5,
+  2026-12-14): routes A and B (inside the container) `trust`, route C (host, published port) `scram-sha-256`. See
+  "P5-2 record, 2026-12-14".*
 - **R8. Credential exposure in the user's terminal**, for example shell history. The rule in this plan applies: use
   `\password` and set environment variables in the session. The tool never echoes them.
 
@@ -1057,3 +1059,83 @@ rows, section 9 and E3.
 **Runbook.** `docs/recent-form-priority-5-p5-2-runbook.md` holds steps 0-9 for the user to run in PowerShell. Every
 file is checked against its full SHA-256 on the host and again inside the container, copied with `docker cp`, run with
 `psql -f`, and removed from the container afterwards.
+
+## P5-2 record, 2026-12-14: databases, schema, seed, roles and grants in place
+
+The user ran every step of `docs/recent-form-priority-5-p5-2-runbook.md` in their own terminal and pasted the
+output. The Tech Lead connected to nothing and compared each paste with the runbook's expected output. Credentials
+were set only by the user, in their own session; none appears here. One contract bug was found and fixed (P2-F1);
+nothing else in the scripts, the code or the server configuration changed.
+
+**Result: P5-2 passed.** Both databases exist with the P5 marker, are migrated to head
+`20261210212551_IndexedTextByteBounds` (5 history rows) and seeded with the football row. Both roles exist, hold
+exactly the planned grants, and have passwords. On `sportstats_test` nothing changed: contract 14 and the P4-2 contract
+pass, and the live suite still passes 102/102. P5-3 may be planned next; it needs its own approval.
+
+### Results per step
+
+| Step | What | Result | Evidence (from the user's pastes) |
+| --- | --- | --- | --- |
+| 0.1 | Worktree, HEAD, container | PASS | `git status` clean; HEAD `5a9916c`; container running |
+| 0.2 | Host hashes of the 12 files | PASS | All 12 `True` |
+| 0.3 | `postgres` exists; no P5 databases or roles (O3) | PASS | `postgres`, `sportstats_test`, `template1`; no P5 objects; exit 0 |
+| 0.4 | Baseline on `sportstats_test` | PASS | F3 contract rows 1-21 `t`, row 90 present, OVERALL `t`; history 5 rows at the head; server 170011. P4-2 contract rows 1-14 `t`, OVERALL `t`, 56 explicit entries. Cleanup `0`/`1` |
+| 0.5 | Login rules (O2) | PASS; **R12 applies** | Route A (socket in the container) `trust`; route B (loopback in the container) `trust`; route C (host, published port) `scram-sha-256`; `has_error` none; exit 0. Only verdict lines were pasted |
+| 1 | Create `sportstats_ingest_trial` | PASS | No output, exit 0; cleanup `0`/`1`. An extra read-only rerun of the 0.3 query before the create showed the same three lines |
+| 2 | Create `sportstats_commit_probe` | PASS | No output, exit 0; cleanup `0`/`1` |
+| 3 | Migrate trial; catalog contract | PASS | Precondition + migration in one psql call: no output, exit 0. Contract rows 1-21 `t`, OVERALL `t`, exit 0: 18 tables, 183 columns, 29 PK/AK, 32 FKs (31 RESTRICT + 1 CASCADE), 75 checks, 50 named indexes (79 in total), UTF8, history 5 rows at the head |
+| 4 | Migrate probe; catalog contract | PASS | No output, exit 0. Contract row 1 `sportstats_commit_probe`, OVERALL `t`, exit 0 |
+| 5 | Seed football on trial and probe | PASS | Both: no output, exit 0 (each seed checks its own postcondition) |
+| 6 | Create roles; contract 14 on `sportstats_test` (E3) | PASS | Roles script: no output, exit 0. Contract 14 (`5a042fce...`) rows 1-10 `PASS`, OVERALL `PASS`, exit 0; 18 relations checked; 0 explicit entries; row 9 `datacl set` |
+| 7a/7c | Grants on trial, then probe | PASS | Both: no output, exit 0 |
+| 7b | Contract 10 on trial | PASS | OVERALL `PASS`; row 12 `observed=60 expected=60` |
+| 7d | Contract 10 on probe | PASS | OVERALL `PASS`; row 12 `observed=42 expected=42` |
+| 7e | Contract 14 on `sportstats_test` | FAIL, then PASS after P2-F1 | First run: row 10 `FAIL`, OVERALL `FAIL` (contract bug, below). Rerun with `68d0e9da...` (commit `a690d1c`): rows 1-10 `PASS`, OVERALL `PASS`, exit 0; row 10 shows the revised detail |
+| 7f | P4-2 contract | PASS | Rows 1-14 `t`, OVERALL `t`, exit 0 |
+| 8.1 | Logging and hashing settings, before any password | PASS | `scram-sha-256` / `none` / `-1`, exit 0. Run before 8.2 (user's statement), and again afterwards with the same values |
+| 8.2 | `\password` for both roles | PASS | "no errors". No password, verifier or log line was pasted |
+| 9.1 | Contract 14 and P4-2 contract; cleanup | PASS | Contract 14 (`68d0e9da...`) OVERALL `PASS`, exit 0. P4-2 contract rows 1-14 `t`, OVERALL `t`, 56 entries, history head unchanged, exit 0. Cleanup `0`/`1`; `/tmp` count 0 |
+| 9.2 | Live suite (`Category=PostgreSQLLive`) | PASS | Integration: failed 0, passed 102, skipped 0, total 102. Unit project: no test matches the filter (expected). Exit 0 |
+
+### Finding P2-F1 (contract bug, fixed during P5-2)
+
+Row 10 of contract 14 rejected the database CONNECT grants, which PostgreSQL records in `pg_shdepend` with `dbid = 0`
+(the database is a shared object). A read-only query run by the user confirmed a contract bug, not a privilege
+problem: 9 dependency rows, all of type `a`; exactly 3 shared `pg_database` rows (ingest on trial, ingest on probe,
+reader on trial); all others `pg_class`/`pg_namespace` in the two P5 databases; `pg_class` 23 per database for ingest
+(17 table-level + 6 column-level, so column grants are separate `pg_shdepend` rows) and 15 for the reader;
+`pg_namespace` 2. The fix (commit `a690d1c`, approved by the user) changed only that condition and its detail text;
+only 7e was rerun. Step 6 ran the old version correctly, because no grants existed then. Details in the P5-1 record
+findings table, row P2-F1.
+
+### Deviations and observations
+
+- **Pastes were incomplete in places; OVERALL is the proof.** The user's console copy lost or shortened lines: step 3
+  was abbreviated, step 4 rows 2-21 were summarized, 7b row 14 and 7d row 7 were missing, the first 7e paste had a
+  cut-off row 4 and missing Procedure S lines, and the 9.1 contract 14 paste lacked rows 3, 6 and 7 although taken
+  from the capture file. In each case OVERALL is `PASS`/`t` only if every check row exists and passes, and the exit
+  code was 0. From 7e on, output was captured with `Tee-Object`.
+- **Row 90 text.** In the pasted row 90 of the catalog contracts (steps 0.4, 3, 4), the line break after
+  `CK_ingestion_batches_capture` is missing. The contracts join the definitions with a newline
+  (`p5-database-catalog-contract.sql:788`, `recent-form-f3-pg17-catalog-contract.sql:782`), so a console or paste
+  artifact is likely; the cause is unverified. Row 19 (exact comparison of all 75 definitions) was `t`; no impact.
+- **R9 wording.** R9 says `sportstats_test` "keeps the default database ACL". Contract 14 row 9 reports `datacl set`:
+  the list became explicit when R3 granted CONNECT and TEMPORARY to `sportstats_app`
+  (`postgres-test-app-role-provision.sql:147`). The P5 roles still get CONNECT and TEMPORARY only through PUBLIC (row 6
+  found 0 explicit entries; row 8 no memberships), so the accepted residual is unchanged. Wording only.
+- **9.2 first attempt.** The user's first run had the opt-in and connection variables unset, so every test skipped
+  (total 95, skipped 95, exit 0) and nothing connected. Not part of the comparison; the second run, with the
+  variables set by the user in their own session, is the result above. The variables were removed afterwards.
+- **Privacy.** One paste (step 0.4) showed the Windows user name in the prompt; it was not copied anywhere.
+
+### State after P5-2
+
+- Databases `sportstats_ingest_trial` and `sportstats_commit_probe`: marker set, PUBLIC revoked, migrated to the
+  head, football seeded, no other data.
+- Roles `sportstats_ingest` and `sportstats_trial_reader`: grants as in the privilege matrix (contract 10: 60 entries
+  on trial, 42 on probe), passwords set. R12 applies: from inside the container they can log in without a password;
+  from the host a password is required.
+- `sportstats_test` and `sportstats_app`: unchanged (P4-2 contract, contract 14, live suite 102/102).
+- No ingestion has run; `EfCombinedIngestionWriter.ApplyAsync` and the public reader still throw. E1 and E2 are not
+  used yet.
+- Next: P5-3 (the commit probe on `sportstats_commit_probe`) needs its own plan review and approval.
