@@ -44,8 +44,9 @@ connection strings with credentials, passwords, tokens, keys, certificates, user
 Codex/Claude config, OS account/ACL/HBA configuration, or environment-variable values.
 No broad environment discovery. Sanitize home paths and usernames in any output
 (`<home>`). If a task needs prohibited information, stop and explain.
-When running .NET tests offline, unset `SPORTSTATS_RUN_POSTGRES_TESTS` and
-`SPORTSTATS_TEST_CONNECTION_STRING` so no database is contacted by accident.
+When running .NET tests offline, unset every `SPORTSTATS_*` variable (including
+`SPORTSTATS_RUN_POSTGRES_TESTS`, `SPORTSTATS_TEST_CONNECTION_STRING`, `SPORTSTATS_RUN_COMMIT_PROBE` and
+`SPORTSTATS_PROBE_CONNECTION_STRING`) so no database is contacted by accident.
 
 ## Git and worktrees
 
@@ -72,8 +73,10 @@ Specialists live in `.claude/agents/`: `backend-engineer`, `frontend-engineer`,
 
 ```powershell
 dotnet build SportStats.slnx -c Release
-dotnet test SportStats.slnx -c Release
+dotnet test SportStats.slnx -c Release --filter "Category!=PostgreSQLLive&Category!=PostgreSQLCommitProbe"
 ```
+Run these with every `SPORTSTATS_*` variable unset. `PostgreSQLLive` (rollback-only, `sportstats_test`) and
+`PostgreSQLCommitProbe` (commits to `sportstats_commit_probe`, P5-3) are run only by the user, with separate approval.
 ```powershell
 npm --prefix frontend test
 ```
