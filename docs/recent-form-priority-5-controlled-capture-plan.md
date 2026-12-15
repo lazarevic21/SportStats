@@ -960,8 +960,8 @@ NOINHERIT PASSWORD NULL`, no memberships, no ownership, no default privileges, n
 | --- | --- | --- | --- | --- |
 | database | CONNECT | login for every step | CONNECT | P5-7 |
 | schemas `platform`, `football` | USAGE | name resolution | USAGE | as left |
-| `platform.sports` | SELECT | sport lookup `EfInitialImportStore.cs:24`; discovery `FootballResolutionDiscovery.cs:16` | SELECT | reader join `EfRecentFormReader.cs:42-96` |
-| `platform.competitions` | SELECT, INSERT | discovery `:17`; insert `CompetitionPersistenceSession.cs:21`; compare `EfInitialImportStore.cs:130` | SELECT | reader join |
+| `platform.sports` | SELECT | sport lookup `EfInitialImportStore.cs:35`; discovery `FootballResolutionDiscovery.cs:16` | SELECT | reader join `EfRecentFormReader.cs:42-96` |
+| `platform.competitions` | SELECT, INSERT | discovery `:17`; insert `CompetitionPersistenceSession.cs:21`; compare `EfInitialImportStore.cs:141` | SELECT | reader join |
 | `platform.competition_external_ids` | SELECT, INSERT | discovery `:27`; insert `CompetitionPersistenceSession.cs:22` | SELECT | CommitUnknown mapping lookup (G5) |
 | `platform.seasons` | SELECT, INSERT | discovery `:19`; insert `SeasonPersistenceSession.cs:20`; combined session reads the season | SELECT | reader join |
 | `platform.season_external_ids` | SELECT, INSERT | discovery `:29`; insert `SeasonPersistenceSession.cs:21` | SELECT | G5 lookup |
@@ -1008,8 +1008,9 @@ Verified by both reviewers, not changed: syntax of every DO body; transaction bo
 (PG17), `has_column_privilege` overload, `regclass` rendering under `search_path = pg_catalog`, `pg_shdepend` types,
 `datlocale`; grants sufficient for every EF statement (no RETURNING, no sequences, no ON CONFLICT, no other UPDATE);
 counts 60/42 and 18 relations; rollback's table-level REVOKE removes column grants; no credentials anywhere.
-Reviewer note, not SQL: `EfInitialImportStore.cs:195` still pins `sportstats_test`/`sportstats_app` until the K2
-overload exists (P5-4); the G5 lookup code must be checked against the reader matrix when it is written.
+Reviewer note, not SQL: the public `EfInitialImportStore` still pins `sportstats_test`/`sportstats_app`
+(`EfInitialImportStore.cs:213`, `:228`; `:195`, `:210` before P5-4). Closed in P5-4: the K2 overload exists, and the G5
+lookup SQL is checked against the reader matrix (`ReaderQueryTests`).
 
 ### Static checks and tests
 
@@ -1560,3 +1561,467 @@ response hard-codes `recentForm` as unavailable (`StandingsContracts.cs`, `Recen
   that is expected until Priority 6.
 - The shared user-secrets id (D-P5-9-2).
 - A third cluster-wide role extends the R9 residual. It is covered only if contract 14 is extended.
+
+## P5-4 plan, 2026-12-14: controlled ingestion tool (PART A, plan only)
+
+Status: **plan only, awaiting approval.** No code was written for P5-4. Facts were checked read-only at HEAD `fbb5b41`.
+No database or provider was contacted.
+
+### Facts (checked by the Tech Lead)
+
+**F-1. The in-process flow, its commit boundaries and partial states.**
+- Capture. `FootballDataClient` makes exactly one attempt per call, with no retry. It returns a value for non-200
+  (`FootballDataClient.cs:75-78`), keeps `Retry-After` only for 429 (`:77-78`), maps timeouts to `Timeout`
+  (`:104-106`), caps the body size (`:79-91`) and keeps only status, `Date` and size as metadata (`:99-102`).
+  - The token goes into one request header only (`:69`). DI removes all HttpClient loggers (`DependencyInjection.cs:54-61`).
+  - The bootstrap fetcher pauses 7 s between requests and stops on the first failure (`InitialImportFetcher.cs:15-31`).
+- Bootstrap validation. `InitialImportValidator.Normalize` (`InitialImportValidator.cs:11-53`) accepts only TIMED and
+  FINISHED (`:40-45`). It requires REGULAR duration for every fixture, through an unchecked `GetProperty("score")`
+  (`:47-49`).
+  - **New finding (I1 scope):** two more production places accept only TIMED and FINISHED. I1 must change them too, or
+    SCHEDULED and POSTPONED still fail:
+    - `FootballDataNormalizer.cs:68-73` maps any other status to `Unknown`;
+    - `EfInitialImportStore.Validate` refuses any other status (`EfInitialImportStore.cs:177-180`).
+  - Commit **C1** (bootstrap) is one ReadCommitted transaction: `ApplyForSafetyVerificationAsync` →
+    `InitialImportAtomicOperation` (`EfInitialImportStore.cs:59-68`; commit at `InitialImportAtomicOperation.cs:41`).
+    A lost commit response throws "outcome is indeterminate" (`:54`). There is no result value in that case.
+- State row. No production code creates `season_ingestion_state` (G4). The public domain constructor
+  (`CanonicalPersistence.cs:30-40`) and the public DbSet (`SportStatsDbContext.cs:23`) let the tool insert it.
+  - Commit **C2** is the tool's own short transaction.
+  - The row is unique per scope (`CanonicalPersistenceConfiguration.cs:35`), so a rerun must find and reuse it.
+- Combined session. Commit **C3** is `CombinedIngestionOperation.ExecuteAsync`. It locks, finds or stages, saves twice,
+  then commits (`CombinedIngestionOperation.cs:58-91`). A lost response gives `CommitUnknown` (`:89-90`, `:106-110`,
+  `:125-126`).
+  - It needs complete mappings: 20 participants and 380 matches (`:206-213`).
+  - It needs a state row at baseline generation 0 with no checkpoint and no baseline (`:204-205`).
+- **Partial states (R4).** The tool never claims success past the last confirmed commit:
+
+| Stop point | Database state | Rerun or recovery |
+| --- | --- | --- |
+| Before C1 (capture, T1, I1, preview, prompt declined) | nothing written | New window, new approval |
+| C1 indeterminate | unknown | `--lookup bootstrap`: read-only mapping counts. Never re-run C1 before that |
+| After C1, before or at C2 | identities only (D-P5-7: kept) | `--ingest --commit` (new capture, new approval). Skips C1, because a bootstrap rerun conflicts as soon as any match changed: `CompareAsync` compares status and goals and forbids updates (`EfInitialImportStore.cs:137-139`, `:124`) |
+| C2 indeterminate | unknown | `--ingest` reads the state row read-only first: if present, reused; if absent, inserted |
+| After C2, before C3 | identities + state row at generation 0 | `--ingest --commit` reuses the row only if Generation = 0, no checkpoint and no baseline; else stop |
+| C3 `CommitUnknown` / `CleanupUnknown` | unknown | In-process lookup at once, then `--lookup batch` from a fresh process (see F-2). Never re-run C3 with the same capture |
+
+- `--commit` refuses at the start if any scope mapping or the state row already exists (it then points to `--ingest`).
+  `--ingest` refuses if the read-only mapping check is not exactly 1/1/20/380.
+
+**F-2. The G5 lookup can live in the tool. No fourth production change is needed.**
+- Everything it needs is public: `SportStatsDbContext`, its DbSets (`SportStatsDbContext.cs:7`, `:21`, `:23`), and the
+  domain types.
+- The expected request fingerprint needs only `CombinedIngestionOperation.PrepareCapture` and
+  `CombinedIngestionCapturePreparation.Digest` (internal, `CombinedIngestionOperation.cs:16`, `:41-45`;
+  `CombinedIngestionCapture.cs:56`). The new InternalsVisibleTo line (production change 1) exposes them, as
+  `CommitProbeLookup.ExpectedFingerprint` already does (`CommitProbeScenarios.cs:102-110`).
+- `FindBatchAsync` stays unused for the lookup; it needs the lock (`EfCombinedIngestionSession.cs:50-55`).
+- The lookup is a `READ ONLY` transaction as `sportstats_trial_reader`, per D-P5-7. The reader has SELECT on
+  `ingestion_batches`, `season_ingestion_state` and the 4 mapping tables (privilege matrix above).
+  - Batch lookup: by (StateId, IdempotencyKey). **Committed** if one row matches the printed fingerprint, **Conflict**
+    if a row has another fingerprint, **NotCommitted** if no row exists (the same classification as P5-3).
+  - Bootstrap lookup: counts of competition, season, team and match external IDs in the PL scope.
+- Before C3, the tool prints StateId, BatchId, IdempotencyKey and the expected fingerprint (ids and a SHA-256 digest;
+  no payload). A fresh-process `--lookup batch` takes those values as arguments, so nothing is written to disk.
+
+**F-3. How the responses become evidence, with no raw payload kept.**
+- The 5 bodies exist only as in-memory strings.
+- Requests 1-3 go to the bootstrap validator and the batch. Their values become identity rows only.
+- Requests 4-5 become `CombinedIngestionRequest.StandingsJson` and `.MatchesJson`
+  (`CombinedIngestionContracts.cs:4-6`). Preparation keeps only the normalized, allowlisted projections, digests and
+  capture times in the batch columns (`CombinedIngestionCapture.cs:43-53`; the domain bound is at
+  `CanonicalPersistence.cs:93-97`).
+- The tool writes no file. It prints counts, durations, sizes, status codes, ids and digests only. Team names stay out:
+  they are in the database rows but never in output.
+- The coverage evidence (G2/G3) is built in the tool from the same projection
+  (`SourcePreservingMatchProjection.Project`, public, `:53`), the normalized standings and the canonical ids read after
+  C1/C2:
+  - `CoverageProfile.PremierLeague2026` (`CoverageContracts.cs:14-17`);
+  - manifest: 20 participants and 380 fixtures, `ManifestVersion` "pl-2026-27-m1";
+  - snapshot rows;
+  - 380 observations with `MatchProvenance`. `SourceIdentity` is the projection endpoint; `RetrievedAtUtc` and the
+    provider ids are bound exactly as `BindObservation` checks (`CombinedIngestionOperation.cs:282-291`);
+  - `CurrentCanonicalVersion = CanonicalVersion(stateId, 1)` (`:15`, `:160`).
+- Times (D-P5-4):
+  - CutoffUtc = the earlier of the two capture completions;
+  - VerifiedAtUtc = the tool's clock after the request is pre-validated, which is after C2 and the mapping read;
+  - EvaluatedAtUtc is set immediately before `ExecuteAsync`;
+  - ExpiresAtUtc = VerifiedAtUtc + 24 h;
+  - the freshness check needs Evaluated − Verified ≤ 5 min (`CoverageValidator.cs:47-51`).
+- **K1 gap (needs a decision, Q2).** The batch can hold only the capture intervals of requests 4 and 5
+  (`FootballSourceCapture`, `CanonicalPersistence.cs:25-26`). The full 5-request span, which starts at request 1, has
+  no field.
+  - The only free-text candidates are `ProviderObservationId` and `ProviderRevisionId`. `BindObservation` binds them as
+    provider facts (`CombinedIngestionOperation.cs:286-287`), so using them for the span would misstate evidence.
+  - Recording the full span inside the batch therefore needs a production change.
+
+**F-4. The commit prompt.** After capture, T1, I1 and the read-only preview, and before any write, the tool prints the
+manifest:
+- the target (database and role names only);
+- the per-request status and duration;
+- the capture span;
+- teams and fixtures;
+- counts per status, each with and without `utcDate`;
+- the finished count;
+- counts per duration value (REGULAR, absent, null);
+- standings rows;
+- InitialImport preview counts per entity (created / existing / conflicted).
+
+Then it asks for `COMMIT PL 2026 TRIAL`:
+- Redirected input is refused, as `tools/SportStats.InitialImport/Program.cs:48-49` does.
+- Any other text, or no answer within 120 s, writes nothing.
+- In `--ingest` mode the phrase is `COMMIT PL 2026 TRIAL INGEST`.
+
+**F-5. Dry run (`--preview`, the default).**
+- It makes the same 5 requests and runs T1 and I1. `EfInitialImportStore.PreviewAsync` runs through K2; it is a
+  REPEATABLE READ, READ ONLY transaction (`EfInitialImportStore.cs:38-45`). The state row and mappings are read in a
+  READ ONLY transaction.
+- It then runs a **rehearsal**: `CombinedIngestionOperation.ExecuteAsync` with an in-memory `ICombinedIngestionSession`
+  over synthetic placeholder ids. It has no DbContext and no connection. It returns the disposition the real write would
+  reach. This covers capture preparation, source checks, approval binding, `BuildPublication` and CoverageValidator.
+- It prints the F-4 manifest and the rehearsal disposition. The final line is exactly `committed run would pass` or
+  `would stop: <reason codes, comma-separated>`.
+- It never opens a write transaction. That is proven by an offline test, which asserts that no write command and no
+  non-read-only transaction is ever issued.
+
+**F-6. Credentials.**
+- The runbook (written in P5-5) uses `Read-Host -AsSecureString` in the user's PowerShell session. The values go into
+  process environment variables only:
+  - `FootballData__ApiToken`;
+  - `SPORTSTATS_INGEST_CONNECTION_STRING` (`sportstats_ingest`);
+  - for `--lookup` only, `SPORTSTATS_TRIAL_READER_CONNECTION_STRING`.
+- A `finally` block removes them, as in the P5-3 runbook. The tool never prints them.
+- Every exception becomes a fixed, value-free message, as `tools/SportStats.InitialImport/Program.cs:58-72` does.
+- The connection string is parsed and checked like `CommitProbeDatabase.ValidateConfiguration`:
+  - exact database and user;
+  - one host;
+  - Pooling and Enlist explicitly false;
+  - no Options and no SearchPath;
+  - IncludeErrorDetail, LogParameters and PersistSecurityInfo forced off.
+- Then the server identity is checked, including the trial marker (`p5-trial-database-create.sql:78`).
+- The `SPORTSTATS_*` names are covered by the CLAUDE.md offline routine, which unsets every `SPORTSTATS_*` variable.
+
+**F-7. Tests that already prove the gates, DI and the pin, and the tests to add.**
+- Existing, unchanged, must stay green:
+
+| What it proves | Test |
+| --- | --- |
+| The public writer throws | `CombinedIngestionBoundaryTests.cs:14-25` |
+| The InitialImport apply gate rejects | `InitialImportStoreBoundaryTests.cs:30` |
+| The public pin refuses a production target | `InitialImportStoreBoundaryTests.cs:72` |
+| Config pin | `InitialImportConfigurationTests.cs:16`, `:24` |
+| DI never registers the Recent Form reader | `RecentFormReaderBoundaryTests.cs:13` |
+| All three flags false and the throws | `CommitProbeOfflineTests` (PublicGatesStillThrow) |
+| The standings store flag | `StandingsIngestionTests.cs:181` |
+
+- New: DI never registers `EfCombinedIngestionWriter`, `EfCombinedIngestionSession`, `EfInitialImportStore` or any tool
+  type (`AddInfrastructure`, as `RecentFormReaderBoundaryTests.cs:15-18` does). Also: the public constructor still
+  refuses `sportstats_ingest_trial`/`sportstats_ingest`.
+
+### Design
+
+**Tool `tools/SportStats.ControlledIngestion`.**
+- Modes:
+
+| Mode | GETs | Writes |
+| --- | --- | --- |
+| `--preview` (default) | 5 | none |
+| `--commit` | 5 | C1, C2, C3 after the phrase |
+| `--ingest --commit` | 2: standings, then matches | C2 if missing, C3 |
+| `--lookup bootstrap` | 0 | none |
+| `--lookup batch --state <id> --key <key> --fingerprint <hex>` | 0 | none |
+
+- This replaces the D-P5-3 names `--bootstrap --commit` / `--ingest --commit`. `--bootstrap` alone is not offered: C1
+  without C2/C3 in the same window has no use (Q3).
+- Arguments: exact flags, no duplicates, no free values except the lookup triple. Each value is validated: a GUID, a key
+  of 128 characters or fewer, 64 hex characters.
+- The tool does not call `AddInfrastructure`. It uses `AddFootballDataClient` (`DependencyInjection.cs:43-63`) with an
+  in-memory configuration that holds only the token and the timeout, and it builds `DbContextOptions` directly from the
+  validated string.
+- It refuses before any request if the target is not exactly `sportstats_ingest_trial` + `sportstats_ingest` (or
+  `sportstats_trial_reader` for `--lookup`). The order is target verification, then the provider requests, as the
+  InitialImport tool does (`Program.cs:37-38`).
+- T1 runs before I1: refused statuses, `utcDate` presence, durations, and K1 (span ≤ 5 min on an injected clock).
+- On 429 it prints `Retry-After` (seconds or a date) and stops. Any failure stops at once. There is no retry and no
+  loop anywhere.
+- Idempotency key: `p5-trial-<UTC yyyyMMddTHHmmss>-<8 hex>`, printed before C3.
+
+### The three production changes (D-P5-3), described exactly
+
+1. `src/SportStats.Infrastructure/Properties/AssemblyInfo.cs`: add one line after `:5`,
+   `[assembly: InternalsVisibleTo("SportStats.ControlledIngestion")]`. Nothing else changes.
+2. `EfInitialImportStore.cs` (K2):
+   - The primary constructor becomes a private field set by two constructors: the public
+     `(SportStatsDbContext, TimeSpan?)` with the same signature and the pin `sportstats_test`/`sportstats_app`, and a
+     new `internal (SportStatsDbContext, InitialImportTarget, TimeSpan?)`.
+   - `InitialImportTarget` is an internal enum, `{ TrialIngest, CommitProbe }`. It maps to exactly
+     (`sportstats_ingest_trial`, `sportstats_ingest`) and (`sportstats_commit_probe`, `sportstats_ingest`).
+   - `VerifyTargetAsync` (`:189-213`) compares against the selected pair instead of the literals. The non-pooled /
+     non-enlisted check and the privilege query stay as they are.
+   - `ApplyAsync` (`:52-56`) and `ApplySafetyVerified` (`:19`) are unchanged.
+   - "Byte for byte" (K2) applies to the public signature and to the literals' values and behaviour. The one-line literal
+     check at `:195` and `:210` moves into the pair lookup; the observable behaviour is identical and is pinned by tests.
+     *If the user requires the existing lines to stay textually untouched, the alternative is a separate internal
+     verifier method used only by the new constructor (Q4).*
+3. I1:
+   - `InitialImportValidator.cs:40-49`: SCHEDULED/TIMED/POSTPONED with null-null scores; duration REGULAR, absent or
+     null for non-finished; REGULAR for FINISHED; a missing `score` gives `Fail("match.score")`, not an exception.
+   - **plus** `FootballDataNormalizer.cs:68-73`: `SCHEDULED` → Scheduled, `POSTPONED` → Postponed. Everything else stays
+     `Unknown`.
+   - **plus** `EfInitialImportStore.cs:177-180`: the same accepted set (Postponed with null goals).
+   - The last two are not in the I1 row as written (Q1). `CoverageValidator` is not changed (C1).
+
+### Files
+
+- **New:**
+  - `tools/SportStats.ControlledIngestion/SportStats.ControlledIngestion.csproj`
+  - `Program.cs` (thin)
+  - `ControlledIngestionOptions.cs` (args)
+  - `TargetConfiguration.cs` (string validation + server identity)
+  - `ProviderCapture.cs` (5 requests, spacing, clock, K1)
+  - `CapturePreflight.cs` (T1 counts and refusals)
+  - `BootstrapStep.cs` (K2 store, preview/apply)
+  - `IngestionStateStep.cs` (G4 read/insert)
+  - `EvidenceBuilder.cs` (G2/G3)
+  - `RehearsalSession.cs` (in-memory `ICombinedIngestionSession`)
+  - `BatchLookup.cs` (G5)
+  - `ManifestReport.cs` (sanitized output + phrase)
+  - `ControlledIngestionRunner.cs` (flow, timing budget)
+  - `README.md`
+- **New tests** in `tests/SportStats.UnitTests/ControlledIngestion/`, referencing the tool like the other tools
+  (`SportStats.UnitTests.csproj:18-21`): `FakeFootballDataHandler.cs`, `SyntheticCaptures.cs`, and test classes per area
+  (below). Plus I1 and C1 cases added to the existing `InitialImport*`, `FootballDataNormalizerTests.cs` and coverage
+  tests.
+- **Changed:**
+  - `SportStats.slnx` (the tool, under `/tools/`);
+  - `tests/SportStats.UnitTests/SportStats.UnitTests.csproj` (one ProjectReference);
+  - the three production files above (four files with I1's extension);
+  - this document.
+- Not changed: scripts, roles, grants, config, migrations, gates, CLAUDE.md, the API.
+
+### Offline tests (fake HTTP handler, synthetic captures, in-memory sessions; no provider, no database)
+
+- I1:
+  - every status × score × duration combination (accepted: SCHEDULED, TIMED and POSTPONED null/null with REGULAR,
+    absent or null; FINISHED with scores + REGULAR);
+  - refused: one-sided or zero scores on non-finished, FINISHED without REGULAR, EXTRA_TIME / PENALTY_SHOOTOUT on
+    non-finished, a missing `score` (sanitized), a missing `utcDate`, IN_PLAY, PAUSED, SUSPENDED, CANCELLED, AWARDED,
+    unknown;
+  - the existing TIMED/FINISHED cases unchanged;
+  - the normalizer and the store accept the same set.
+- C1: a SCHEDULED null-goal fixture is eligible; a POSTPONED one is excluded from results.
+- T1 / K1: per-status counts; span exactly 5 min accepted; 5 min + 1 tick refused, with nothing written.
+- Capture:
+  - non-200, 401/403/404/5xx, 429 with `Retry-After` delta and with a date, timeout, oversize body;
+  - each stops after that request (the fake handler counts calls; no further call, no retry);
+  - spacing ≥ 7 s on the fake delay.
+- Dry run: across all paths, no write command and no write transaction (a fake DB seam records statements); the exact
+  final line for pass and for each stop reason.
+- `--commit` with a wrong phrase, an empty line, redirected input or a timeout writes nothing (no C1 call).
+- Target: refuses `sportstats_test`, `sportstats_commit_probe`, any other name, any other role, pooling/enlist on,
+  options/search path, multiple hosts.
+- K2:
+  - each allowlisted pair accepted by the internal constructor;
+  - every other pair refused before any query;
+  - the public constructor still accepts only `sportstats_test`/`sportstats_app` and refuses both P5 pairs;
+  - `ApplyAsync` still throws on every constructor.
+- G5: Committed / NotCommitted / Conflict classification; lookup argument validation.
+- Partial states:
+  - `--commit` refuses when mappings or the state row exist;
+  - `--ingest` refuses with incomplete mappings, and reuses a generation-0 row;
+  - it refuses a row with generation > 0 or with a checkpoint.
+- Evidence: the rehearsal reaches `Published` on a synthetic 20/380 capture, and the expected reason code for each
+  broken input. The fingerprint equals `ExpectedFingerprint`.
+- Leakage: the captured stdout and stderr of every path (including exceptions with a synthetic token
+  `fake-token-for-tests`, a synthetic password and synthetic team names) contain none of them.
+- Gates and DI: the existing tests in F-7, plus the new DI and pin tests.
+
+### Risks
+
+- The bootstrap stores match status and goals as bootstrap values (R2). The truth is in the versions.
+- The time between the captures and C3 includes a human prompt (120 s cap) and C1/C2. The K1 span is checked on the
+  captures only.
+- The rehearsal uses placeholder ids. It cannot catch a mapping mismatch that only the real database shows; C3 still
+  checks the real mappings under the lock (`CombinedIngestionOperation.cs:206-228`).
+- The live standings and results may not reconcile mid-matchday. CoverageValidator then rejects; this is not a defect.
+  Hence the window rule (D-P5-6).
+- The I1 scope grew to three files (Q1).
+
+### Unverified until P5-5 / P5-6
+
+- SCHEDULED and POSTPONED `utcDate` presence, and the real duration values (dry run counts).
+- Real response sizes and timing within the K1 span.
+- The provider quota (F4).
+- The K2 overload, C1, C2 and C3 on the trial database. The live `sportstats_trial_reader` lookup.
+- The 120 s prompt and the 5-minute freshness under real latency.
+
+### Approval questions for PART B
+
+- **Q1.** May I1 also change `FootballDataNormalizer.cs:68-73` and `EfInitialImportStore.cs:177-180`? It stays one
+  logical change (I1), but spans three production files. Without it, SCHEDULED and POSTPONED still fail.
+- **Q2 (K1).** Choose one:
+  - (a) Recommended: the tool enforces and prints the full 5-request span; the batch holds the intervals of requests 4-5;
+    the full span goes into the P5-6 record.
+  - (b) A fourth production change to store the full span in the batch.
+- **Q3.** Do you accept the mode set `--preview`, `--commit`, `--ingest --commit`, `--lookup bootstrap|batch` in place of
+  the D-P5-3 names?
+- **Q4.** For K2, choose one:
+  - (a) Recommended: move the two literal checks at `:195`/`:210` into a pair lookup, with the public behaviour pinned
+    by tests.
+  - (b) Leave those lines textually untouched and add a separate internal verifier.
+
+## P5-4 record, 2026-12-14 and 2026-12-15: approval answers, implementation and review (PART B)
+
+**Answers (user, 2026-12-14).**
+- **Q1: yes.** I1 is production change 3: one logical change across three files.
+- **Q2: (a).** The tool enforces and prints the full 5-request span and refuses a span over 5 minutes. The batch keeps only
+  the time ranges of requests 4 and 5. The full span goes into the P5-6 record. No fourth production change.
+- **Q3: yes.** The modes are accepted. Only `--commit` and `--ingest --commit` can write, and both need the typed phrase.
+- **Q4: (b).** The two public pin lines in `EfInitialImportStore.cs` stay textually untouched. A separate internal check
+  serves the new constructor. The allowlist is exactly `sportstats_ingest_trial` + `sportstats_ingest`; the probe is left
+  out because it is used up.
+- **Added requirement:** every stop point between C1, C2 and C3 has a defined recovery and an offline test.
+
+**Production changes, as implemented.**
+1. `AssemblyInfo.cs`: one line, `InternalsVisibleTo("SportStats.ControlledIngestion")`.
+2. K2 in `EfInitialImportStore.cs`:
+   - an internal constructor `(context, InitialImportTarget, maxLockWait)` that chains to the public one;
+   - an internal enum `InitialImportTarget { TrialIngest = 1 }` and `InitialImportTargets`, both in the same file;
+   - a separate `VerifyAllowlistedTargetAsync`. It applies the same rules to the one pair and also requires
+     `current_setting('role') = 'none'`.
+   - `VerifyTargetAsync` calls the new check only when the internal constructor was used. The public pin lines are
+     unchanged; a grep confirms both lines are still present.
+   - `ApplyAsync` and `ApplySafetyVerified` are unchanged.
+3. I1:
+   - `InitialImportValidator.cs`: accepts SCHEDULED/TIMED (Scheduled) and POSTPONED (Postponed) only with null/null
+     scores; FINISHED requires REGULAR; a non-finished fixture allows REGULAR, absent or null; a missing score gives
+     `Fail("match.score")`.
+   - `FootballDataNormalizer.cs`: maps SCHEDULED and POSTPONED.
+   - `EfInitialImportStore.Validate`: the same accepted set.
+   - The utcDate requirement and the season-range check are unchanged.
+
+**Tool.** Lives in `tools/SportStats.ControlledIngestion/`:
+- `Program.cs`, `ControlledIngestionOptions.cs`, `TargetConfiguration.cs`, `ProviderCapture.cs`, `CapturePreflight.cs`;
+- `TrialDatabase.cs` (the `ITrialDatabase` seam and its EF implementation: the scope read, the K2 preview and
+  bootstrap, C2, C3);
+- `ReaderDatabase.cs` (the G5 lookups as `sportstats_trial_reader`);
+- `EvidenceBuilder.cs`, `RehearsalSession.cs`, `BatchLookup.cs`, `ManifestReport.cs`, `ControlledIngestionRunner.cs`;
+- `README.md` and the csproj.
+
+**Departures from the plan's file list.** File layout only; no change in scope:
+- `BootstrapStep.cs` and `IngestionStateStep.cs` became `TrialDatabase.cs` (one seam for every trial-database action, so
+  the tests can prove which writes happen);
+- `ReaderDatabase.cs` was added for the reader lookups.
+
+**One addition found in review.** An `InvalidationOnly` result is not reachable in P5 (the tool never supplies adverse
+evidence). If it is ever seen, the tool reports it as a defect with the true state ("invalidation-only batch
+committed") and "do not resume", instead of a generic stop.
+
+**Existing test changed.** `InitialImportValidationTests.UnsupportedStatusIsRejected` no longer lists SCHEDULED, which
+I1 now accepts by approval. PAUSED, SUSPENDED and CANCELLED were added to it.
+
+**Offline tests added.**
+- `InitialImportValidationTests` gained 32 new I1 cases, plus 2 net in the status theory.
+- `tests/SportStats.UnitTests/ControlledIngestion/` held 172 tests before the review fixes:
+  - the runner (54), with every stop point;
+  - the options (25), the target allowlist and server identity (33), T1 (10), capture/429/timeout/K1 (15),
+    lookup/rehearsal/evidence (7);
+  - K2 and the I1 store checks (23); gates and DI (3); C1 regressions (2).
+- Stop points covered:
+  - after C1, the resume inserts the state row and skips the bootstrap;
+  - after C2, the resume reuses the row and inserts no second one;
+  - a lost C1 response gives `--lookup bootstrap`, with Committed / NotCommitted / partial;
+  - a lost C2 response is unknown, and the resume reads the row first;
+  - a lost C3 response (`CommitUnknown` / `CleanupUnknown`) prints the exact `--lookup batch` handles, and the lookup
+    decides Committed / NotCommitted / Conflict;
+  - a resume with a row that is not fresh, or with incomplete mappings, is refused;
+  - C3 rejected, stale or throwing; the bootstrap rejected.
+- Every dry-run stop asserts its exact final `would stop:` line and that no write was made.
+
+**Verification before the review (2026-12-14; superseded by the 2026-12-15 run below).**
+- `dotnet build SportStats.slnx -c Release`: 0 warnings, 0 errors.
+- `dotnet test ... --filter "Category!=PostgreSQLLive&Category!=PostgreSQLCommitProbe"`: IntegrationTests 447 passed,
+  UnitTests 2025 passed, 0 failed.
+- `git diff --check`: clean. No trailing whitespace in the new, untracked files.
+- No database connection and no provider request was made.
+
+**Review, first pass (2026-12-14; security, database and QA roles, read-only).** No blockers. The list names the role
+where the report was attributable; several minors came from more than one reviewer.
+
+| ID | Severity | Finding | Outcome (2026-12-15) |
+| --- | --- | --- | --- |
+| Security F1 | major | The 120 s prompt timeout could never fire on a real console: `Console.In.ReadLineAsync` blocks its caller, and the test fake hid it. Nothing limited the age of a capture at commit | Fixed: the read runs on a background thread, a clock check backs the timeout, and the capture age is limited (below) |
+| QA M1 | major | T1 counted durations but refused none. I1 sees only request 3, so K4 was not enforced on request 5 or in `--ingest` | Fixed: T1 refuses with `duration_not_allowed` on every matches capture |
+| QA M2 | major (test gap) | No runner test reached `bootstrap_validation_failed` or `bootstrap_conflicts` | Fixed: both, in `--preview` and `--commit` |
+| QA M3 | major (test gap) | The lookup fakes ignored their arguments, so swapped `--state`/`--key` values would pass | Fixed: the fakes record them and the tests compare them |
+| QA M4 | major (evidence) | "The dry run issues no write transaction" is proven only on fakes | Accepted as a residual risk (below) |
+| Security F2 | minor | Sport lookup, bootstrap preview and C1 ran without the tool's trial-marker check | Fixed: every `EfTrialDatabase` action verifies its own connection first. A refusal there is reported as `target_refused` with the last confirmed state, not as "unknown" |
+| Security F3 | minor | The leak test did not cover `Program.cs`, stderr or most stop points | Fixed: the built tool runs as a child process with synthetic values and both streams are checked; the runner leak test covers 18 runs |
+| Security F4 | minor | Typed-phrase refusals were tested only for `--commit` | Fixed: the same matrix for `--ingest --commit`, including the `--commit` phrase and a trailing space |
+| Security F5 | minor | `PGOPTIONS` bypasses the connection-string checks | Fixed: refused at start (`pgoptions_set`), even when empty; the value is never printed |
+| Security F8 | info | A close failure after a successful C3 was reported as "failed before commit" | Fixed: `committed; close failed`, exit 0 |
+| - | minor | The state row was not re-checked after C1 | Fixed: `state_not_reusable_after_bootstrap`, with "do not resume" |
+| - | minor | No offline guard on the reader's SQL | Fixed: `ReaderQueries` holds every reader query; a `ToQueryString` test proves the exact table list, never `teams` or `matches` |
+| - | minor | Normalizer and store test gaps; weak reason-code assertions; the missing-score test passed on HEAD | Fixed: the three missing-score cases were run against HEAD `fbb5b41` (all fail) and pass now |
+| - | minor | Stale line citations in the privilege matrix | Fixed there. Citations in the dated fact sections describe their own HEAD and are unchanged, as is the comment in the hash-pinned `p5-football-sport-seed.sql` |
+| - | minor | No client-side SQL allowlist | **Deferred** (user): the database grants already enforce access |
+| Security F6 | info | TLS is not enforced | **Accepted** (user): local-only, as with the earlier SslMode decision |
+
+**Review, second pass (2026-12-15; security role, read-only, only the files changed by the fixes).** No blockers or
+majors. The specialist agent types are still not registered, so a general-purpose agent carried the role definition.
+
+| Severity | Finding | Outcome |
+| --- | --- | --- |
+| minor | `PGCLIENTENCODING` (or the same key in the connection string) could store garbled non-ASCII names | Fixed: client encoding, encoding and time zone are set explicitly |
+| minor | A phrase pasted before the prompt would confirm a preview nobody had seen | Fixed: pending keys are dropped before the prompt is shown. The second pass ran before this fix and the one above; both are covered by offline tests only |
+| nit | C3 rejects as stale if the machine sleeps over 5 minutes exactly between the `VerifiedAtUtc` and `EvaluatedAtUtc` readings | Residual (below) |
+
+**Capture age: the decision and its reasoning.**
+
+| Check | Compares | Limit | Enforced by |
+| --- | --- | --- | --- |
+| K1 span | last response read - first request sent | 5 min | tool, right after the capture |
+| Capture age | tool clock - first request sent (`min(StartedAtUtc)`) | 10 min | tool |
+| Verification age | `EvaluatedAtUtc - VerifiedAtUtc` | 5 min (`MaximumVerificationAge`) | C3, `CoverageValidator.cs:51` |
+| Order | `VerifiedAtUtc` >= both capture completions, the cutoff and each retrieval; `EvaluatedAtUtc` >= `VerifiedAtUtc` | - | C3, `CombinedIngestionOperation.cs:38-39`, `CoverageValidator.cs:47-51`, `:111` |
+
+- C3 never looks at the capture age. The tool reads `VerifiedAtUtc` after C2 and `EvaluatedAtUtc` just before C3, so the
+  5-minute rule sees only the time needed to build the evidence. It does not conflict with 10 minutes.
+- **The late failure was in the tool itself.** The first version checked the age before C1 and again before C3. A capture
+  9:59 old passed, C1 committed, and the second check could then stop the run. A lower limit before C1 would only have
+  made that less likely.
+- **Final rule: 10 minutes, as the last gate before the first write** (C1 in `--commit`, C2 in `--ingest`). After C1 the
+  age is printed and never stops the run. `--ingest` still checks it before C3, where a stop leaves only the reusable
+  state row. So 10 minutes cannot strand a bootstrap, and no lower limit is needed.
+- This departs from security F1's proposal to check at C3 as well. In `--commit` mode the capture can therefore be older
+  than 10 minutes at C3, by the time C1 and C2 take. The cutoff still states the true capture time.
+- The order rules are also safe after C1. The same gate stops on `clock_earlier_than_capture`, and one shared clock
+  (UTC read once, then a monotonic timer) cannot go back during the run. The rehearsal checks the rules that depend only
+  on the capture, such as a provider `lastUpdated` later than the retrieval.
+- "Two more constraints" in section 3 calls the 5 minutes the "capture-to-verification age". The code and "Freshness and
+  expiry definitions" say evaluation minus verification. The code is right; the older sentence is left as written.
+
+**Residual risks.**
+- **M4.** "No write transaction in the dry run" is proven on the fake database, not at SQL level. The real
+  `SET TRANSACTION READ ONLY` paths first run in P5-5.
+- A machine asleep for more than 5 minutes between the two clock readings before C3 gives `coverage_not_eligible` after
+  C1. Recovery is `--ingest --commit`. Not changed, because D-P5-4 defines `EvaluatedAtUtc` as its own reading.
+- C3 can still fail after C1 for reasons other than age, for example a lock timeout. Recovery is the same.
+- The real console (timeout, Ctrl+C, dropping pending keys) is tested only through its seam.
+
+**Verification (2026-12-15, offline; every `SPORTSTATS_*`, `FootballData__*` and `PG*` variable unset, 0 set).**
+- `dotnet build SportStats.slnx -c Release`: 0 warnings, 0 errors.
+- `dotnet test ... --filter "Category!=PostgreSQLLive&Category!=PostgreSQLCommitProbe"`: IntegrationTests 447 passed,
+  UnitTests 2117 passed, 0 failed, 0 skipped. `ControlledIngestion/` now holds 254 tests. KI-1 did not occur.
+- Eight guards were removed one at a time in a scratch copy; the new tests failed each time.
+- `git diff --check`: clean. No production file changed on 2026-12-15.
+- No database connection and no provider request. The child-process tests try a closed loopback port, with synthetic
+  credentials, to exercise the connection-failure path.
+
+**Still unverified until P5-5 / P5-6.**
+- Every item in the P5-4 plan's "Unverified" list.
+- The real K2 identity query on the trial database.
+- The reader's lookup queries against the real grants.
+- The provider's `lastUpdated` against the local clock: CoverageValidator refuses a `lastUpdated` later than the local
+  retrieval time, so clock skew shows up as a dry-run stop.
+- The P5-5 runbook (Read-Host, `finally`, HEAD check) is still to be written, with its own approval.
