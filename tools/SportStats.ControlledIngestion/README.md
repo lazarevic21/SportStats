@@ -20,6 +20,9 @@ Before C1, and in the `--preview` verdict, the tool compares the bootstrap list 
 standings (request 4) must have the same season, and the competition must be 2021. Any difference stops with `bootstrap_list_mismatch` and prints counts only. `--ingest` makes no bootstrap requests, so this
 check does not apply to it.
 
+When the rehearsal is refused with `coverage_not_eligible`, four `coverage ...` lines follow: the validator's reason codes, and
+counts or seconds that show which data caused them. They decide nothing and never name a team or a fixture.
+
 Every run needs its own approval, and runs are at least 2 minutes apart (plan, "P5-5 decisions and tool fix").
 
 Redirected input is refused at the prompt. No answer within 120 s writes nothing.

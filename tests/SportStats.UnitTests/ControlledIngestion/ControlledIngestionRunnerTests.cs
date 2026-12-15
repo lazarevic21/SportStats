@@ -476,6 +476,128 @@ public sealed class ControlledIngestionRunnerTests
         Assert.Contains("bootstrap list check season and competition: different standings season 0, different competition 0", lines);
     }
 
+    // ---- Why a rehearsal was refused: coverage_not_eligible names its sub-reason ----
+
+    private const string SeasonMatchesPath = "/v4/competitions/PL/matches?season=2026";
+
+    private static Harness Refused(string scenario)
+    {
+        var captures = new SyntheticCaptures();
+        SyntheticCaptures? standings = null;
+        SyntheticCaptures? season = null;
+        string? updated = null;
+        switch (scenario)
+        {
+            // Fixture 0 is a finished 0-0; fixture 1 is not finished; fixture 4 is a finished 1-1.
+            case "other-result": standings = new SyntheticCaptures().With(0, f => f with { HomeGoals = 9 }); break;
+            case "other-goals-only": standings = new SyntheticCaptures().With(4, f => f with { HomeGoals = 3, AwayGoals = 3 }); break;
+            case "standings-ahead": // the standings already count a match that the list still shows as TIMED
+                captures.With(1, f => f with { KickoffUtc = SyntheticCaptures.Start.AddHours(-2) });
+                standings = new SyntheticCaptures().With(1, f => f with { Status = "FINISHED", HomeGoals = 0, AwayGoals = 0 });
+                break;
+            case "results-ahead": standings = new SyntheticCaptures().With(0, f => f with { Status = "TIMED" }); break;
+            case "updated-after-retrieval": updated = "2026-10-28T12:00:40Z"; break;
+            case "finished-before-kickoff": captures.With(0, f => f with { KickoffUtc = SyntheticCaptures.Start.AddHours(1) }); break;
+            case "unfinished-with-score": season = new SyntheticCaptures().With(1, f => f with { HomeGoals = 2, AwayGoals = 0 }); break;
+            case "pair-twice": captures.With(1, f => f with { Home = captures.Fixtures[2].Home, Away = captures.Fixtures[2].Away }); break;
+            default: throw new ArgumentOutOfRangeException(nameof(scenario));
+        }
+        return new()
+        {
+            Trial = EmptyThenBootstrapped(), Captures = captures, Console = new FakeConsole(ControlledIngestionRunner.CommitPhrase),
+            Configure = handler =>
+            {
+                if (standings is not null) handler.Ok("/v4/competitions/PL/standings?season=2026", standings.StandingsJson);
+                if (season is not null) handler.Ok(SeasonMatchesPath, season.MatchesJson);
+                if (updated is not null)
+                {
+                    var json = captures.MatchesJson;
+                    var first = json.IndexOf("2026-10-27T00:00:00Z", StringComparison.Ordinal);
+                    handler.Ok(SeasonMatchesPath, json[..first] + updated + json[(first + updated.Length)..]);
+                }
+            }
+        };
+    }
+
+    private const string NoDifference = "teams different 0 (played 0, won 0, drawn 0, lost 0, goals for 0, goals against 0); "
+        + "standings ahead 0, results ahead 0; played total standings 190, results 190";
+    // The fake clock retrieves request 5 at 30.25 s, verifies at 30.5 s and has its cutoff at 22.75 s after the start.
+    private const string OldUpdates = "fixtures 380, updated after retrieval 0; latest update minus retrieval -129630.250 s, minus verification -129630.500 s";
+    private const string NormalTimes = "finished before kickoff 0, latest finished kickoff minus cutoff -4435222.750 s; unfinished past kickoff 0, unfinished with a score 0";
+
+    public static TheoryData<string, string, string, string, string> CoverageRefusals => new()
+    {
+        { "other-result", "team_statistics_mismatch", "teams different 2 (played 0, won 1, drawn 2, lost 1, goals for 1, goals against 1); "
+            + "standings ahead 0, results ahead 0; played total standings 190, results 190", OldUpdates, NormalTimes },
+        { "other-goals-only", "team_statistics_mismatch", "teams different 2 (played 0, won 0, drawn 0, lost 0, goals for 2, goals against 2); "
+            + "standings ahead 0, results ahead 0; played total standings 190, results 190", OldUpdates, NormalTimes },
+        { "standings-ahead", "team_statistics_mismatch", "teams different 2 (played 2, won 0, drawn 2, lost 0, goals for 0, goals against 0); "
+            + "standings ahead 2, results ahead 0; played total standings 192, results 190", OldUpdates,
+            "finished before kickoff 0, latest finished kickoff minus cutoff -4435222.750 s; unfinished past kickoff 1, unfinished with a score 0" },
+        { "results-ahead", "team_statistics_mismatch", "teams different 2 (played 2, won 0, drawn 2, lost 0, goals for 0, goals against 0); "
+            + "standings ahead 0, results ahead 2; played total standings 188, results 190", OldUpdates, NormalTimes },
+        { "updated-after-retrieval", "observation_time_invalid", NoDifference,
+            "fixtures 380, updated after retrieval 1; latest update minus retrieval 9.750 s, minus verification 9.500 s", NormalTimes },
+        // The validator leaves such a fixture out of the results, so the standings differ as a consequence.
+        { "finished-before-kickoff", "finished_fields_conflict, team_statistics_mismatch",
+            "teams different 2 (played 2, won 0, drawn 2, lost 0, goals for 0, goals against 0); "
+            + "standings ahead 2, results ahead 0; played total standings 190, results 188", OldUpdates,
+            "finished before kickoff 1, latest finished kickoff minus cutoff 3577.250 s; unfinished past kickoff 0, unfinished with a score 0" },
+        { "unfinished-with-score", "unfinished_fields_conflict", NoDifference, OldUpdates,
+            "finished before kickoff 0, latest finished kickoff minus cutoff -4435222.750 s; unfinished past kickoff 0, unfinished with a score 1" },
+        { "pair-twice", "manifest_incomplete", NoDifference, OldUpdates, NormalTimes }
+    };
+
+    [Theory]
+    [MemberData(nameof(CoverageRefusals))]
+    public async Task ARefusedRehearsalNamesItsSubReasonWithCountsOnly(string scenario, string reasons, string standings, string updates, string fixtures)
+    {
+        foreach (var mode in new[] { "--preview", "--commit" })
+        {
+            var harness = Refused(scenario);
+            Assert.Equal(ExitCodes.Stopped, await harness.RunAsync(mode));
+            Assert.Equal(["coverage reasons: " + reasons, "coverage standings against finished results: " + standings,
+                "coverage provider update times: " + updates, "coverage fixture times: " + fixtures],
+                harness.Console.Output.Split(Environment.NewLine).Where(x => x.StartsWith("coverage ", StringComparison.Ordinal)));
+            Assert.Contains((mode == "--preview" ? "would stop: " : "stop: ") + "rehearsal_coverage_not_eligible" + Environment.NewLine,
+                harness.Console.Output);
+            Assert.Equal(0, harness.Console.Reads);
+            Assert.Empty(harness.Trial.Writes);
+            Assert.DoesNotContain(SyntheticCaptures.TeamNameMarker, harness.Console.Output);
+            Assert.DoesNotContain(SyntheticCaptures.FakeToken, harness.Console.Output);
+        }
+    }
+
+    [Fact]
+    public async Task ACoverageRefusalPrintsNoIdentifier()
+    {
+        // Distinctive ids everywhere, so any printed fixture or team id would be found.
+        var captures = new SyntheticCaptures();
+        for (var i = 0; i < captures.Fixtures.Count; i++)
+            captures.With(i, f => f with { Id = OtherFixtureId + i, Home = OtherTeam + f.Home, Away = OtherTeam + f.Away });
+        for (var i = 0; i < 20; i++) captures.TeamNumbers[i] += OtherTeam;
+        var standings = new SyntheticCaptures().With(0, f => f with { HomeGoals = 9 }).StandingsJson;
+        for (var team = 20; team >= 1; team--)
+            standings = standings.Replace($"\"id\":{100 + team},", $"\"id\":{100 + OtherTeam + team},", StringComparison.Ordinal);
+        var harness = new Harness
+        {
+            Trial = EmptyThenBootstrapped(), Captures = captures,
+            Configure = handler => handler.Ok("/v4/competitions/PL/standings?season=2026", standings)
+        };
+        Assert.Equal(ExitCodes.Stopped, await harness.RunAsync());
+        Assert.Contains("coverage reasons: team_statistics_mismatch" + Environment.NewLine, harness.Console.Output);
+        Assert.DoesNotContain("98765", harness.Console.Output);
+        Assert.DoesNotContain("76543", harness.Console.Output);
+    }
+
+    [Fact]
+    public async Task APassingRehearsalPrintsNoCoverageLines()
+    {
+        var harness = new Harness { Trial = EmptyThenBootstrapped() };
+        Assert.Equal(ExitCodes.Success, await harness.RunAsync());
+        Assert.DoesNotContain("coverage ", harness.Console.Output);
+    }
+
     [Fact]
     public async Task DurationsArePrintedPerStatusForBothLists()
     {
@@ -847,7 +969,9 @@ public sealed class ControlledIngestionRunnerTests
             "--lookup", "batch", "--state", Guid.NewGuid().ToString("D"), "--key", "k", "--fingerprint", new string('a', 64));
         foreach (var scenario in new[] { "bootstrap-379", "same-count-other-id", "other-team-set" })
             await Run(ListMismatch(scenario), "--commit");
-        Assert.Equal(21, outputs.Count);
+        foreach (var scenario in new[] { "other-result", "updated-after-retrieval", "finished-before-kickoff", "unfinished-with-score", "pair-twice" })
+            await Run(Refused(scenario));
+        Assert.Equal(26, outputs.Count);
         foreach (var output in outputs)
         {
             Assert.NotEmpty(output);

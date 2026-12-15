@@ -93,9 +93,27 @@ internal sealed class ManifestReport(TextWriter output)
             Line($"{label} conflict {code.Key}: {N(code.Count())}");
     }
 
-    internal void Rehearsal(RehearsalResult result) =>
+    internal void Rehearsal(RehearsalResult result)
+    {
         Line($"rehearsal (in memory, no database): {result.Disposition}{(result.Reason is null ? "" : " (" + result.Reason + ")")}, "
             + $"reached commit {(result.ReachedCommit ? "yes" : "no")}");
+        if (result.Coverage is not { } coverage) return;
+        Line("coverage reasons: " + string.Join(", ", coverage.Reasons));
+        var s = coverage.Standings;
+        Line($"coverage standings against finished results: teams different {N(s.Teams)} (played {N(s.Played)}, won {N(s.Won)}, "
+            + $"drawn {N(s.Drawn)}, lost {N(s.Lost)}, goals for {N(s.GoalsFor)}, goals against {N(s.GoalsAgainst)}); "
+            + $"standings ahead {N(s.StandingsAhead)}, results ahead {N(s.ResultsAhead)}; "
+            + $"played total standings {N(s.StandingsPlayed)}, results {N(s.ResultsPlayed)}");
+        var u = coverage.Updates;
+        Line($"coverage provider update times: fixtures {N(u.Fixtures)}, updated after retrieval {N(u.AfterRetrieval)}; "
+            + $"latest update minus retrieval {Optional(u.LatestMinusRetrieval)}, minus verification {Optional(u.LatestMinusVerification)}");
+        var f = coverage.Fixtures;
+        Line($"coverage fixture times: finished before kickoff {N(f.FinishedBeforeKickoff)}, latest finished kickoff minus cutoff "
+            + $"{Optional(f.LatestFinishedKickoffMinusCutoff)}; unfinished past kickoff {N(f.UnfinishedPastKickoff)}, "
+            + $"unfinished with a score {N(f.UnfinishedWithScore)}");
+    }
+
+    private static string Optional(TimeSpan? value) => value is { } time ? Seconds(time) : "none";
 
     internal static string Name(CaptureRequest request) => request switch
     {

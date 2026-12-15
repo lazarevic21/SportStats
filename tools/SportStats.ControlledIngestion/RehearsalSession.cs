@@ -8,7 +8,7 @@ using SportStats.Infrastructure.Persistence.CombinedIngestion;
 namespace SportStats.ControlledIngestion;
 
 internal sealed record RehearsalResult(CombinedIngestionDisposition Disposition, string? Reason, bool ReachedCommit,
-    string? StagedFingerprint, string ExpectedFingerprint);
+    string? StagedFingerprint, string ExpectedFingerprint, CoverageDiagnosis? Coverage = null);
 
 /// <summary>Dry-run rehearsal: the real CombinedIngestionOperation over an in-memory session with placeholder ids.
 /// No DbContext, no connection, no transaction. Commit only records that it was reached.</summary>
@@ -90,6 +90,7 @@ internal sealed class RehearsalSession : ICombinedIngestionSession
         string expected;
         try { expected = BatchLookup.ExpectedFingerprint(built.Request, built.Evidence); }
         catch (ArgumentException) { expected = string.Empty; }
-        return new(result.Disposition, result.Reason, session.ReachedCommit, session.StagedFingerprint, expected);
+        return new(result.Disposition, result.Reason, session.ReachedCommit, session.StagedFingerprint, expected,
+            result.Reason == "coverage_not_eligible" ? CoverageDiagnosis.Explain(built.Evidence.Coverage) : null);
     }
 }
