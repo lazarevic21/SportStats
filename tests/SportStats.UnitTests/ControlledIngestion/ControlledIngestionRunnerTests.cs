@@ -476,6 +476,211 @@ public sealed class ControlledIngestionRunnerTests
         Assert.Contains("bootstrap list check season and competition: different standings season 0, different competition 0", lines);
     }
 
+    // ---- Status and score of requests 3 and 5 ----
+
+    private static Harness StatusMismatch(string scenario) => scenario switch
+    {
+        // P5-5 attempt 2: 149 finished in request 3 and 150 in request 5, with standings that match request 5.
+        "149-150" => WithBootstrap(new SyntheticCaptures().WithFinished(149), new SyntheticCaptures().WithFinished(150)),
+        "150-149" => WithBootstrap(new SyntheticCaptures().WithFinished(150), new SyntheticCaptures().WithFinished(149)),
+        "status-only" => WithBootstrap(new(), new SyntheticCaptures().With(1, f => f with { Status = "POSTPONED" })),
+        "score-only" => WithBootstrap(new(), new SyntheticCaptures().With(0, f => f with { HomeGoals = 9 })),
+        "away-score-only" => WithBootstrap(new(), new SyntheticCaptures().With(0, f => f with { AwayGoals = 9 })),
+        _ => WithBootstrap(Without(1), new SyntheticCaptures().With(0, f => f with { HomeGoals = 9 }))
+    };
+
+    [Theory]
+    [InlineData("149-150", "different status 1, different score 1; finished bootstrap 149, season 150", "bootstrap_status_mismatch")]
+    [InlineData("150-149", "different status 1, different score 1; finished bootstrap 150, season 149", "bootstrap_status_mismatch")]
+    [InlineData("status-only", "different status 1, different score 0; finished bootstrap 95, season 95", "bootstrap_status_mismatch")]
+    [InlineData("score-only", "different status 0, different score 1; finished bootstrap 95, season 95", "bootstrap_status_mismatch")]
+    [InlineData("away-score-only", "different status 0, different score 1; finished bootstrap 95, season 95", "bootstrap_status_mismatch")]
+    [InlineData("list-and-score", "different status 0, different score 1; finished bootstrap 95, season 95", "bootstrap_list_mismatch, bootstrap_status_mismatch")]
+    public async Task AFixtureWithAnotherStatusOrScoreStopsBeforeC1(string scenario, string counts, string reasons)
+    {
+        foreach (var mode in new[] { "--preview", "--commit" })
+        {
+            var harness = StatusMismatch(scenario);
+            Assert.Equal(ExitCodes.Stopped, await harness.RunAsync(mode));
+            var lines = harness.Console.Output.Split(Environment.NewLine);
+            Assert.Contains("bootstrap status check: " + counts, lines);
+            Assert.Contains((mode == "--preview" ? "would stop: " : "stop: ") + reasons, lines);
+            Assert.Contains("state: nothing written", lines);
+            await AssertOnlyKnownLines(harness, "bootstrap status check: " + counts, [mode]);
+            Assert.DoesNotContain("preview-bootstrap", harness.Trial.Operations);
+            Assert.Equal(0, harness.Console.Reads);
+            Assert.Empty(harness.Trial.Writes);
+        }
+    }
+
+    /// <summary>Up to the check, every line has the shape of a line of a passing run (digits ignored), so an added id or date is
+    /// found. After it, the lines are exactly the verdict.</summary>
+    private static async Task AssertOnlyKnownLines(Harness stopped, string check, string[] args)
+    {
+        static string Shape(string line) => System.Text.RegularExpressions.Regex.Replace(line, "[0-9]+", "#");
+        var ingest = check.StartsWith("database", StringComparison.Ordinal);
+        var known = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var captures in new[] { new SyntheticCaptures(), new SyntheticCaptures().With(1, f => f with { Status = "POSTPONED" }) })
+        {
+            var passing = new Harness { Trial = ingest ? Bootstrapped() : EmptyThenBootstrapped(), Captures = captures };
+            Assert.Equal(ExitCodes.Success, await passing.RunAsync("--preview"));
+            known.UnionWith(passing.Console.Output.Split(Environment.NewLine).Select(Shape));
+        }
+        known.Add("mode: commit (writes only after the typed phrase)");
+        known.Add("mode: ingest commit (resume; writes only after the typed phrase)");
+        var lines = stopped.Console.Output.TrimEnd().Split(Environment.NewLine);
+        var end = Array.IndexOf(lines, check);
+        if (!ingest) Assert.Equal(Shape(check), Shape(lines[end]));
+        Assert.All(lines[..end], line => Assert.Contains(Shape(line), known));
+        var rest = lines[(end + 1)..];
+        if (args[0] == "--preview")
+        {
+            Assert.Equal(2, rest.Length);
+            Assert.Equal("state: nothing written", rest[0]);
+            Assert.Matches("^would stop: [a-z_, ]+$", rest[1]);
+            return;
+        }
+        Assert.Equal(3, rest.Length);
+        Assert.Matches("^stop: [a-z_, ]+$", rest[0]);
+        Assert.Equal("state: nothing written", rest[1]);
+        Assert.Equal("recovery: " + (ingest ? "stop and report; the existing rows and the provider data differ, so a retry alone may not help"
+            : "none needed; a new window needs a new approval"), rest[2]);
+    }
+
+    [Theory]
+    [InlineData("\"0\"")]
+    [InlineData("1.5")]
+    public async Task AnUnreadableScoreInRequest5CountsAsDifferent(string goals)
+    {
+        var harness = Edited(SeasonMatchesPath, "\"home\":null", "\"home\":" + goals, EmptyThenBootstrapped());
+        Assert.Equal(ExitCodes.Stopped, await harness.RunAsync());
+        Assert.Contains("different score 1;", harness.Console.Output);
+        Assert.Contains("would stop: bootstrap_status_mismatch", harness.Console.Output);
+    }
+
+    [Fact]
+    public async Task AnUnreadableStandingsDateStopsWithTheReasonOfTheCheck()
+    {
+        foreach (var ingest in new[] { false, true })
+        {
+            var harness = Edited("/v4/competitions/PL/standings?season=2026", "\"startDate\":\"", "\"startDate\":\"\\ud800",
+                ingest ? Bootstrapped() : EmptyThenBootstrapped());
+            Assert.Equal(ExitCodes.Stopped, await harness.RunAsync(ingest ? IngestArgs : ["--commit"]));
+            Assert.Contains("stop: " + (ingest ? "database_rows_mismatch" : "bootstrap_list_mismatch"), harness.Console.Output);
+            Assert.Equal(0, harness.Console.Reads);
+            Assert.Empty(harness.Trial.Writes);
+        }
+    }
+
+    /// <summary>One response with the first occurrence of a text replaced.</summary>
+    private static Harness Edited(string path, string from, string to, FakeTrialDatabase trial)
+    {
+        var captures = new SyntheticCaptures();
+        var json = path == SeasonMatchesPath ? captures.MatchesJson : captures.StandingsJson;
+        var at = json.IndexOf(from, StringComparison.Ordinal);
+        Assert.True(at >= 0);
+        return new() { Trial = trial, Captures = captures, Configure = handler => handler.Ok(path, json[..at] + to + json[(at + from.Length)..]) };
+    }
+
+    [Fact]
+    public async Task EqualStatusesAndScoresPassWith150FinishedInBoth()
+    {
+        var harness = WithBootstrap(new SyntheticCaptures().WithFinished(150), new SyntheticCaptures().WithFinished(150));
+        Assert.Equal(ExitCodes.Success, await harness.RunAsync());
+        Assert.Contains("bootstrap status check: different status 0, different score 0; finished bootstrap 150, season 150", harness.Console.Output);
+        Assert.Equal(ControlledIngestionRunner.PassLine, harness.Console.LastLine);
+    }
+
+    // ---- --ingest: the capture against the rows already in the database, before C2 ----
+
+    private static Harness DatabaseMismatch(string scenario)
+    {
+        var captures = new SyntheticCaptures();
+        var trial = new FakeTrialDatabase();
+        var rows = trial.Canonical.Snapshot();
+        var season = rows.Season!;
+        switch (scenario)
+        {
+            case "other-id": captures.With(1, f => f with { Id = OtherFixtureId }); break;
+            case "379": captures = Without(1); break;
+            case "copied-row": captures.Fixtures.Add(captures.Fixtures[1]); break;
+            case "swapped": captures.With(1, f => f with { Home = f.Away, Away = f.Home }); break;
+            case "other-team":
+                captures.TeamNumbers[19] = OtherTeam;
+                for (var i = 0; i < captures.Fixtures.Count; i++)
+                    captures.With(i, f => f with { Home = f.Home == 20 ? OtherTeam : f.Home, Away = f.Away == 20 ? OtherTeam : f.Away });
+                break;
+            case "dates-start": rows = rows with { Season = season with { Start = season.Start!.Value.AddDays(-1) } }; break;
+            case "dates-end": rows = rows with { Season = season with { End = season.End!.Value.AddDays(1) } }; break;
+            case "no-dates": rows = rows with { Season = season with { Start = null, End = null } }; break;
+            case "members": rows = rows with { Season = season with { Members = 21 } }; break;
+            case "competition": rows = rows with { Season = season with { CompetitionCode = "XX" } }; break;
+            case "sport": rows = rows with { Season = season with { SportCode = "xx" } }; break;
+            default: throw new ArgumentOutOfRangeException(nameof(scenario));
+        }
+        return new() { Trial = trial.Scopes(rows), Captures = captures, Console = new FakeConsole(ControlledIngestionRunner.IngestPhrase) };
+    }
+
+    private const string SameFixtures = "database 380, capture 380 (expected 380), missing 0, extra 0, repeated or unreadable 0, different teams 0";
+    private const string SameTeams = "database 20, capture 20 (expected 20), missing 0, extra 0, season members 20";
+    private const string SameSeason = "different dates 0, different competition or sport 0";
+
+    [Theory]
+    [InlineData("other-id", "database 380, capture 380 (expected 380), missing 1, extra 1, repeated or unreadable 0, different teams 0", SameTeams, SameSeason)]
+    [InlineData("379", "database 380, capture 379 (expected 380), missing 0, extra 1, repeated or unreadable 0, different teams 0", SameTeams, SameSeason)]
+    [InlineData("copied-row", "database 380, capture 380 (expected 380), missing 0, extra 0, repeated or unreadable 1, different teams 0", SameTeams, SameSeason)]
+    [InlineData("swapped", "database 380, capture 380 (expected 380), missing 0, extra 0, repeated or unreadable 0, different teams 1", SameTeams, SameSeason)]
+    [InlineData("other-team", "database 380, capture 380 (expected 380), missing 0, extra 0, repeated or unreadable 0, different teams 38",
+        "database 20, capture 20 (expected 20), missing 1, extra 1, season members 20", SameSeason)]
+    [InlineData("dates-start", SameFixtures, SameTeams, "different dates 1, different competition or sport 0")]
+    [InlineData("dates-end", SameFixtures, SameTeams, "different dates 1, different competition or sport 0")]
+    [InlineData("no-dates", SameFixtures, SameTeams, "different dates 1, different competition or sport 0")]
+    [InlineData("members", SameFixtures, "database 20, capture 20 (expected 20), missing 0, extra 0, season members 21", SameSeason)]
+    [InlineData("competition", SameFixtures, SameTeams, "different dates 0, different competition or sport 1")]
+    [InlineData("sport", SameFixtures, SameTeams, "different dates 0, different competition or sport 1")]
+    public async Task ACaptureThatDoesNotFitTheExistingRowsStopsBeforeC2(string scenario, string fixtures, string teams, string season)
+    {
+        foreach (var args in new[] { IngestArgs, ["--preview"] })
+        {
+            var harness = DatabaseMismatch(scenario);
+            Assert.Equal(ExitCodes.Stopped, await harness.RunAsync(args));
+            Assert.Equal(["database rows check fixtures: " + fixtures, "database rows check teams: " + teams, "database rows check season: " + season],
+                harness.Console.Output.Split(Environment.NewLine).Where(x => x.StartsWith("database rows", StringComparison.Ordinal)));
+            Assert.Contains(args == IngestArgs ? Environment.NewLine + "stop: database_rows_mismatch" : "would stop: database_rows_mismatch", harness.Console.Output);
+            Assert.DoesNotContain("rehearsal", harness.Console.Output);
+            await AssertOnlyKnownLines(harness, "database rows check season: " + season, args);
+            Assert.Equal(0, harness.Console.Reads);
+            Assert.Empty(harness.Trial.Writes);
+            Assert.DoesNotContain("987654321", harness.Console.Output);
+            Assert.DoesNotContain("765432", harness.Console.Output);
+            Assert.DoesNotContain(SyntheticCaptures.TeamNameMarker, harness.Console.Output);
+        }
+    }
+
+    [Fact]
+    public async Task AnIngestThatFitsTheExistingRowsPrintsTheCheckAndPublishesEvenWhenTheirStatusIsOld()
+    {
+        // The existing rows carry no status to compare; more finished matches than at bootstrap time is the normal case.
+        var harness = new Harness
+        {
+            Trial = Bootstrapped(), Captures = new SyntheticCaptures().WithFinished(160), Console = new FakeConsole(ControlledIngestionRunner.IngestPhrase)
+        };
+        Assert.Equal(ExitCodes.Success, await harness.RunAsync(IngestArgs));
+        Assert.Contains("database rows check fixtures: " + SameFixtures, harness.Console.Output);
+        Assert.Contains("database rows check teams: " + SameTeams, harness.Console.Output);
+        Assert.Contains("database rows check season: " + SameSeason, harness.Console.Output);
+        Assert.DoesNotContain("bootstrap list check", harness.Console.Output);
+        Assert.Equal(["insert-state", "execute"], harness.Trial.Writes);
+    }
+
+    [Fact]
+    public async Task AFullRunDoesNotPrintTheDatabaseRowsCheck()
+    {
+        var harness = new Harness { Trial = EmptyThenBootstrapped() };
+        Assert.Equal(ExitCodes.Success, await harness.RunAsync());
+        Assert.DoesNotContain("database rows", harness.Console.Output);
+    }
+
     // ---- Why a rehearsal was refused: coverage_not_eligible names its sub-reason ----
 
     private const string SeasonMatchesPath = "/v4/competitions/PL/matches?season=2026";
@@ -504,7 +709,9 @@ public sealed class ControlledIngestionRunnerTests
         }
         return new()
         {
-            Trial = EmptyThenBootstrapped(), Captures = captures, Console = new FakeConsole(ControlledIngestionRunner.CommitPhrase),
+            // The status check stops a fixture that differs between requests 3 and 5 earlier, so only --ingest can reach this one.
+            Trial = scenario == "unfinished-with-score" ? Bootstrapped() : EmptyThenBootstrapped(),
+            Captures = captures, Console = new FakeConsole(ControlledIngestionRunner.CommitPhrase),
             Configure = handler =>
             {
                 if (standings is not null) handler.Ok("/v4/competitions/PL/standings?season=2026", standings.StandingsJson);
@@ -519,9 +726,13 @@ public sealed class ControlledIngestionRunnerTests
         };
     }
 
+    private static string[][] RefusedModes(string scenario) => scenario == "unfinished-with-score" ? [IngestArgs] : [["--preview"], ["--commit"]];
+
     private const string NoDifference = "teams different 0 (played 0, won 0, drawn 0, lost 0, goals for 0, goals against 0); "
         + "standings ahead 0, results ahead 0; played total standings 190, results 190";
     // The fake clock retrieves request 5 at 30.25 s, verifies at 30.5 s and has its cutoff at 22.75 s after the start.
+    // With --ingest only requests 4 and 5 are made: 7.75 s, 8.0 s and 0.25 s after the start.
+    private const string IngestUpdates = "fixtures 380, updated after retrieval 0; latest update minus retrieval -129607.750 s, minus verification -129608.000 s";
     private const string OldUpdates = "fixtures 380, updated after retrieval 0; latest update minus retrieval -129630.250 s, minus verification -129630.500 s";
     private const string NormalTimes = "finished before kickoff 0, latest finished kickoff minus cutoff -4435222.750 s; unfinished past kickoff 0, unfinished with a score 0";
 
@@ -543,8 +754,8 @@ public sealed class ControlledIngestionRunnerTests
             "teams different 2 (played 2, won 0, drawn 2, lost 0, goals for 0, goals against 0); "
             + "standings ahead 2, results ahead 0; played total standings 190, results 188", OldUpdates,
             "finished before kickoff 1, latest finished kickoff minus cutoff 3577.250 s; unfinished past kickoff 0, unfinished with a score 0" },
-        { "unfinished-with-score", "unfinished_fields_conflict", NoDifference, OldUpdates,
-            "finished before kickoff 0, latest finished kickoff minus cutoff -4435222.750 s; unfinished past kickoff 0, unfinished with a score 1" },
+        { "unfinished-with-score", "unfinished_fields_conflict", NoDifference, IngestUpdates,
+            "finished before kickoff 0, latest finished kickoff minus cutoff -4435200.250 s; unfinished past kickoff 0, unfinished with a score 1" },
         { "pair-twice", "manifest_incomplete", NoDifference, OldUpdates, NormalTimes }
     };
 
@@ -552,14 +763,14 @@ public sealed class ControlledIngestionRunnerTests
     [MemberData(nameof(CoverageRefusals))]
     public async Task ARefusedRehearsalNamesItsSubReasonWithCountsOnly(string scenario, string reasons, string standings, string updates, string fixtures)
     {
-        foreach (var mode in new[] { "--preview", "--commit" })
+        foreach (var mode in RefusedModes(scenario))
         {
             var harness = Refused(scenario);
             Assert.Equal(ExitCodes.Stopped, await harness.RunAsync(mode));
             Assert.Equal(["coverage reasons: " + reasons, "coverage standings against finished results: " + standings,
                 "coverage provider update times: " + updates, "coverage fixture times: " + fixtures],
                 harness.Console.Output.Split(Environment.NewLine).Where(x => x.StartsWith("coverage ", StringComparison.Ordinal)));
-            Assert.Contains((mode == "--preview" ? "would stop: " : "stop: ") + "rehearsal_coverage_not_eligible" + Environment.NewLine,
+            Assert.Contains((mode[0] == "--preview" ? "would stop: " : "stop: ") + "rehearsal_coverage_not_eligible" + Environment.NewLine,
                 harness.Console.Output);
             Assert.Equal(0, harness.Console.Reads);
             Assert.Empty(harness.Trial.Writes);
@@ -970,8 +1181,10 @@ public sealed class ControlledIngestionRunnerTests
         foreach (var scenario in new[] { "bootstrap-379", "same-count-other-id", "other-team-set" })
             await Run(ListMismatch(scenario), "--commit");
         foreach (var scenario in new[] { "other-result", "updated-after-retrieval", "finished-before-kickoff", "unfinished-with-score", "pair-twice" })
-            await Run(Refused(scenario));
-        Assert.Equal(26, outputs.Count);
+            await Run(Refused(scenario), RefusedModes(scenario)[0]);
+        foreach (var scenario in new[] { "149-150", "score-only" }) await Run(StatusMismatch(scenario));
+        foreach (var scenario in new[] { "other-id", "other-team", "dates-end" }) await Run(DatabaseMismatch(scenario), IngestArgs);
+        Assert.Equal(31, outputs.Count);
         foreach (var output in outputs)
         {
             Assert.NotEmpty(output);

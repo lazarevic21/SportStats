@@ -20,13 +20,16 @@ internal sealed record ScopeState(Guid Id, long Generation, Guid? CurrentCheckpo
     internal bool Fresh => Generation == 0 && CurrentCheckpointId is null && ManifestBaselineId is null && Batches == 0;
 }
 
+/// <summary>What C3 requires of the season itself. Members counts every team of the season, mapped or not.</summary>
+internal sealed record ScopeSeason(DateOnly? Start, DateOnly? End, string CompetitionCode, string SportCode, int Members);
+
 /// <summary>Read-only picture of the PL 2026 scope on the trial database. Ids only; no names.</summary>
 internal sealed record ScopeSnapshot(int CompetitionMappings, int SeasonMappings, int TeamMappings, int MatchMappings,
     Guid? CompetitionId, Guid? SeasonId, IReadOnlyDictionary<string, Guid> Teams,
-    IReadOnlyDictionary<string, ScopeMatch> Matches, IReadOnlyList<ScopeState> States)
+    IReadOnlyDictionary<string, ScopeMatch> Matches, IReadOnlyList<ScopeState> States, ScopeSeason? Season)
 {
     internal static ScopeSnapshot Nothing { get; } = new(0, 0, 0, 0, null, null,
-        new Dictionary<string, Guid>(), new Dictionary<string, ScopeMatch>(), []);
+        new Dictionary<string, Guid>(), new Dictionary<string, ScopeMatch>(), [], null);
     internal bool Empty => CompetitionMappings == 0 && SeasonMappings == 0 && TeamMappings == 0 && MatchMappings == 0 && States.Count == 0;
     internal bool MappingsComplete => CompetitionMappings == 1 && SeasonMappings == 1 && CompetitionId is not null
         && SeasonId is not null && TeamMappings == 20 && Teams.Count == 20 && MatchMappings == 380 && Matches.Count == 380;
@@ -99,6 +102,12 @@ internal sealed class EfTrialDatabase(string connectionString, Func<SportStatsDb
 
     public Task<ScopeSnapshot> ReadScopeAsync(CancellationToken token) => ReadOnlyAsync(ReadScopeCoreAsync, token);
 
+    /// <summary>The season row only if it belongs to the mapped competition.</summary>
+    internal static IQueryable<ScopeSeason> SeasonQuery(SportStatsDbContext context, Guid seasonId, Guid competitionId) =>
+        context.Seasons.AsNoTracking().Where(x => x.Id == seasonId && x.CompetitionId == competitionId)
+            .Select(x => new ScopeSeason(x.StartDate, x.EndDate, x.Competition.Code, x.Competition.Sport.Code,
+                context.FootballSeasonTeams.Count(member => member.SeasonId == x.Id)));
+
     private static async Task<ScopeSnapshot> ReadScopeCoreAsync(SportStatsDbContext context, CancellationToken token)
     {
         const string provider = FootballDataStandingsProfile.ProviderKey;
@@ -115,9 +124,9 @@ internal sealed class EfTrialDatabase(string connectionString, Func<SportStatsDb
         Guid? competitionId = competitions.Length == 1 && competitions[0].ExternalId == FootballDataStandingsProfile.CompetitionId
             ? competitions[0].CompetitionId : null;
         Guid? seasonId = seasons.Length == 1 && seasons[0].ExternalId == FootballDataStandingsProfile.SeasonId ? seasons[0].SeasonId : null;
-        if (seasonId is Guid sid && competitionId is Guid cid
-            && !await context.Seasons.AsNoTracking().AnyAsync(x => x.Id == sid && x.CompetitionId == cid, token))
-            seasonId = null;
+        // Runs on an empty scope too (no row has an empty id), so a dry run proves its SQL and grants before C1 depends on it.
+        var seasonRow = await SeasonQuery(context, seasonId ?? Guid.Empty, competitionId ?? Guid.Empty).SingleOrDefaultAsync(token);
+        if (competitionId is not null && seasonRow is null) seasonId = null;
         var teams = new Dictionary<string, Guid>(StringComparer.Ordinal);
         var matches = new Dictionary<string, ScopeMatch>(StringComparer.Ordinal);
         var states = new List<ScopeState>();
@@ -152,7 +161,7 @@ internal sealed class EfTrialDatabase(string connectionString, Func<SportStatsDb
             // A state row without a resolvable season still blocks --commit.
             states.Add(new(Guid.Empty, -1, null, null, 0));
         return new(competitions.Length, seasons.Length, teamMappings, matchMappings, competitionId, seasonId,
-            teams, matches, states.AsReadOnly());
+            teams, matches, states.AsReadOnly(), seasonRow);
     }
 
     public async Task<Guid> ResolveFootballSportIdAsync(CancellationToken token)

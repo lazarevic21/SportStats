@@ -17,8 +17,14 @@ with its own approval.
 
 Before C1, and in the `--preview` verdict, the tool compares the bootstrap list (requests 1 to 3) with the season list
 (request 5): 380 fixtures and 20 teams in each, the same provider ids, and the same teams and season per fixture. The
-standings (request 4) must have the same season, and the competition must be 2021. Any difference stops with `bootstrap_list_mismatch` and prints counts only. `--ingest` makes no bootstrap requests, so this
-check does not apply to it.
+standings (request 4) must have the same season, and the competition must be 2021. Any difference stops with `bootstrap_list_mismatch` and prints counts only. If any fixture has another status or
+score in request 3 than in request 5, the provider data changed during the capture, or one answer is old: the run stops with
+`bootstrap_status_mismatch`.
+
+`--ingest` makes no bootstrap requests, so those checks do not apply to it. Instead, before C2, it compares the capture with the
+rows already in the database: the 380 fixtures and their teams, the 20 teams, the season members and dates, and the
+competition and sport. Any difference stops with `database_rows_mismatch`. The old status, score and kickoff of those rows are
+not compared. `--preview` on a scope that is already bootstrapped applies the database check first, then the others.
 
 When the rehearsal is refused with `coverage_not_eligible`, four `coverage ...` lines follow: the validator's reason codes, and
 counts or seconds that show which data caused them. They decide nothing and never name a team or a fixture.
@@ -43,6 +49,7 @@ The tool refuses to start if `PGOPTIONS` is set (`pgoptions_set`), because Npgsq
 | Stop point | State | Recovery |
 | --- | --- | --- |
 | Before C1 | nothing written | new window, new approval |
+| `--ingest`, before C2 | nothing written in this run | new window, new approval. After `database_rows_mismatch`: stop and report, because a retry alone may not help |
 | C1 outcome unknown | unknown | `--lookup bootstrap` decides; never re-run the bootstrap before that |
 | After C1 | identities, no state row | `--ingest --commit` (new capture, new approval) |
 | C2 outcome unknown | identities, state row unknown | `--ingest --commit`: reads the row first, reuses it if present |

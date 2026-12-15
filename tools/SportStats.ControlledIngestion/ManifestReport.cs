@@ -79,10 +79,22 @@ internal sealed class ManifestReport(TextWriter output)
         Line($"bootstrap list check team list: {Compared(lists.TeamList, BootstrapListCheck.ExpectedTeams)}");
         Line($"bootstrap list check season and competition: different standings season {N(lists.StandingsSeasonDifferent)}, "
             + $"different competition {N(lists.CompetitionDifferent)}");
+        Line($"bootstrap status check: different status {N(lists.StatusDifferent)}, different score {N(lists.ScoreDifferent)}; "
+            + $"finished bootstrap {N(lists.BootstrapFinished)}, season {N(lists.SeasonFinished)}");
     }
 
-    private static string Compared(ListDifference x, int expected) =>
-        $"bootstrap {N(x.Compared)}, season {N(x.Season)} (expected {N(expected)}), missing {N(x.Missing)}, extra {N(x.Extra)}";
+    internal void DatabaseRows(DatabaseRowsReport rows)
+    {
+        Line($"database rows check fixtures: {Compared(rows.Fixtures, BootstrapListCheck.ExpectedFixtures, "database", "capture")}, "
+            + $"repeated or unreadable {N(rows.Repeated)}, different teams {N(rows.TeamsDifferent)}");
+        Line($"database rows check teams: {Compared(rows.Teams, BootstrapListCheck.ExpectedTeams, "database", "capture")}, "
+            + $"season members {N(rows.SeasonMembers)}");
+        Line($"database rows check season: different dates {N(rows.SeasonDatesDifferent)}, "
+            + $"different competition or sport {N(rows.ProfileDifferent)}");
+    }
+
+    private static string Compared(ListDifference x, int expected, string left = "bootstrap", string right = "season") =>
+        $"{left} {N(x.Compared)}, {right} {N(x.Season)} (expected {N(expected)}), missing {N(x.Missing)}, extra {N(x.Extra)}";
 
     internal void Bootstrap(string label, InitialImportResult result)
     {

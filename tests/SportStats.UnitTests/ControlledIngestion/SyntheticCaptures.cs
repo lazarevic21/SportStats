@@ -56,6 +56,17 @@ internal sealed class SyntheticCaptures
         return this;
     }
 
+    /// <summary>Exactly this many finished fixtures; the rest are TIMED. Every kickoff is before the capture.</summary>
+    internal SyntheticCaptures WithFinished(int count)
+    {
+        for (var i = 0; i < Fixtures.Count; i++)
+        {
+            var (done, kickoff) = (i < count, new DateTime(2026, 8, 22, 12, 0, 0, DateTimeKind.Utc).AddHours(i));
+            With(i, f => f with { Status = done ? "FINISHED" : "TIMED", HomeGoals = done ? 1 : null, AwayGoals = done ? 0 : null, KickoffUtc = kickoff });
+        }
+        return this;
+    }
+
     internal string CompetitionJson => JsonSerializer.Serialize(new
     {
         id = CompetitionId, code = "PL", name = "Premier League", currentSeason = Season
@@ -156,7 +167,7 @@ internal sealed class SyntheticCaptures
         internal ScopeSnapshot Snapshot(params ScopeState[] states) => new(1, 1, 20, 380, CompetitionEntity.Id, SeasonEntity.Id,
             Participants.ToDictionary(x => x.Key, x => x.Value.TeamId, StringComparer.Ordinal),
             Matches.ToDictionary(x => x.Key, x => new ScopeMatch(x.Value.Id, x.Value.HomeTeamId, x.Value.AwayTeamId), StringComparer.Ordinal),
-            states);
+            states, new(SeasonEntity.StartDate, SeasonEntity.EndDate, "PL", "football", 20));
     }
 }
 

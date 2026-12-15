@@ -15,7 +15,8 @@ internal static class ExitCodes
     internal const int Cancelled = 130;
 }
 
-/// <summary>The P5-4 flow. Capture (5 or 2 GETs) -> T1 -> I1 -> bootstrap list check -> read-only previews -> rehearsal -> typed phrase ->
+/// <summary>The P5-4 flow. Capture (5 or 2 GETs) -> T1 -> I1 -> bootstrap list and status check (or, on an
+/// existing bootstrap, the database rows check) -> read-only previews -> rehearsal -> typed phrase ->
 /// C1 bootstrap -> C2 state row -> C3 combined session. Each commit is separate (R4); every stop prints the last
 /// confirmed state and the one allowed recovery. No retry anywhere.</summary>
 internal sealed class ControlledIngestionRunner(Func<ITrialDatabase> trialFactory, Func<IReaderDatabase> readerFactory,
@@ -160,6 +161,18 @@ internal sealed class ControlledIngestionRunner(Func<ITrialDatabase> trialFactor
         }
         if (refusals.Count > 0) return Stop(mode, refusals.ToArray());
 
+        if (!bootstrapPath)
+        {
+            // No C1 in this run: C2 and C3 build on rows written earlier, so they must still fit this capture.
+            var rows = DatabaseRowsCheck.Compare(scope, seasonMatches.Json, standings.Json);
+            report.DatabaseRows(rows);
+            if (!rows.Accepted)
+            {
+                recovery = "stop and report; the existing rows and the provider data differ, so a retry alone may not help";
+                return Stop(mode, DatabaseRowsCheck.Reason);
+            }
+        }
+
         IdentityResolutionBatch? batch = null;
         if (captures.Get(CaptureRequest.Competition) is { } competition)
         {
@@ -178,7 +191,7 @@ internal sealed class ControlledIngestionRunner(Func<ITrialDatabase> trialFactor
             // C1 commits on its own, so a bootstrap list that C3 could not use must stop here, whatever the verdict says.
             var lists = BootstrapListCheck.Compare(bundle, seasonMatches.Json, standings.Json);
             report.BootstrapList(lists);
-            if (!lists.Accepted) return Stop(mode, BootstrapListCheck.Reason);
+            if (lists.Refusals() is { Length: > 0 } differences) return Stop(mode, differences);
             if (bootstrapPath)
             {
                 var sportId = await trial.ResolveFootballSportIdAsync(token);

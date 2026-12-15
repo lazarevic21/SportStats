@@ -268,6 +268,21 @@ public sealed class ReaderQueryTests
         .Select(x => x.Groups[1].Value.Replace("\"", "")).ToArray();
 
     [Fact]
+    public void TheScopeSeasonQueryTouchesOnlyTablesTheIngestLoginMaySelect()
+    {
+        using var context = new SportStatsDbContext(new DbContextOptionsBuilder<SportStatsDbContext>()
+            .UseNpgsql("Host=127.0.0.1;Port=1;Database=x;Username=x").Options);
+        var sql = EfTrialDatabase.SeasonQuery(context, Guid.NewGuid(), Guid.NewGuid()).ToQueryString();
+        Assert.Equal(["football.season_teams", "platform.competitions", "platform.seasons", "platform.sports"],
+            Relations(sql).Distinct().Order(StringComparer.Ordinal));
+        // The whole statement: the order of the columns is the order of the record, and C3 depends on both filters.
+        Assert.Equal("SELECT s.\"StartDate\", s.\"EndDate\", c.\"Code\", s0.\"Code\", ( SELECT count(*)::int FROM football.season_teams AS s1 "
+            + "WHERE s1.\"SeasonId\" = s.\"Id\") FROM platform.seasons AS s INNER JOIN platform.competitions AS c ON s.\"CompetitionId\" = c.\"Id\" "
+            + "INNER JOIN platform.sports AS s0 ON c.\"SportId\" = s0.\"Id\" WHERE s.\"Id\" = @seasonId AND s.\"CompetitionId\" = @competitionId",
+            Regex.Replace(sql[sql.IndexOf("SELECT", StringComparison.Ordinal)..], "\\s+", " ").Trim());
+    }
+
+    [Fact]
     public void EveryReaderQueryTouchesOnlyGrantedTables()
     {
         using var context = new SportStatsDbContext(new DbContextOptionsBuilder<SportStatsDbContext>()
