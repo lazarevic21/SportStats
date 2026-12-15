@@ -8,6 +8,7 @@
   <Folder Name="/tools/">
     <Project Path="tools/SportStats.InitialImport/SportStats.InitialImport.csproj" />
     <Project Path="tools/SportStats.ProviderValidation/SportStats.ProviderValidation.csproj" />
+    <Project Path="tools/SportStats.ControlledIngestion/SportStats.ControlledIngestion.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/SportStats.UnitTests/SportStats.UnitTests.csproj" />

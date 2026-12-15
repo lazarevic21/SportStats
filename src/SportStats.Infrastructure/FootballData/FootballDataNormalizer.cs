@@ -67,7 +67,9 @@ public sealed partial class FootballDataNormalizer : IFootballPayloadNormalizer,
             // Trim only for case-sensitive token matching; preserve the original text separately.
             var status = rawStatus.Trim() switch
             {
-                "TIMED" => FootballMatchStatus.Scheduled,
+                // I1 (P5-4): SCHEDULED and POSTPONED are mapped; every other token stays Unknown.
+                "SCHEDULED" or "TIMED" => FootballMatchStatus.Scheduled,
+                "POSTPONED" => FootballMatchStatus.Postponed,
                 "FINISHED" => FootballMatchStatus.Finished,
                 _ => FootballMatchStatus.Unknown
             };

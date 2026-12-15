@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using SportStats.Application.Football.Ingestion;
 using SportStats.Application.Football.InitialImport;
 using SportStats.Infrastructure.FootballData;
 using Xunit;
@@ -32,15 +33,17 @@ public sealed class InitialImportValidationTests
     }
 
     [Theory]
-    [InlineData("SCHEDULED")]
     [InlineData("IN_PLAY")]
+    [InlineData("PAUSED")]
+    [InlineData("SUSPENDED")]
+    [InlineData("CANCELLED")]
     [InlineData("AWARDED")]
     [InlineData("FUTURE_STATUS")]
     [InlineData(" timed ")]
     public void UnsupportedStatusIsRejected(string status)
     {
         var payload = Matches(); payload["matches"]![0]!["status"] = status;
-        Assert.Throws<FormatException>(() => Normalize(payload));
+        AssertInvalid("match.statusScoreContract", payload);
     }
 
     [Theory]
@@ -92,5 +95,127 @@ public sealed class InitialImportValidationTests
         match["score"]!["fullTime"]!["away"] = 2;
         Assert.Throws<FormatException>(() => Normalize(payload));
     }
-}
 
+    // I1 (P5-4): the full accepted and refused matrix for status, score and duration.
+    private static JsonObject Fixture(string status, int? home, int? away, string duration)
+    {
+        var payload = Matches(); var match = payload["matches"]![0]!.AsObject();
+        match["status"] = status;
+        var score = match["score"]!.AsObject();
+        score["fullTime"]!["home"] = home; score["fullTime"]!["away"] = away;
+        switch (duration)
+        {
+            case "<absent>": score.Remove("duration"); break;
+            case "<null>": score["duration"] = null; break;
+            default: score["duration"] = duration; break;
+        }
+        return payload;
+    }
+
+    [Theory]
+    [InlineData("SCHEDULED", "REGULAR", SportStats.Domain.Football.FootballMatchStatus.Scheduled)]
+    [InlineData("SCHEDULED", "<absent>", SportStats.Domain.Football.FootballMatchStatus.Scheduled)]
+    [InlineData("SCHEDULED", "<null>", SportStats.Domain.Football.FootballMatchStatus.Scheduled)]
+    [InlineData("TIMED", "REGULAR", SportStats.Domain.Football.FootballMatchStatus.Scheduled)]
+    [InlineData("TIMED", "<absent>", SportStats.Domain.Football.FootballMatchStatus.Scheduled)]
+    [InlineData("TIMED", "<null>", SportStats.Domain.Football.FootballMatchStatus.Scheduled)]
+    [InlineData("POSTPONED", "REGULAR", SportStats.Domain.Football.FootballMatchStatus.Postponed)]
+    [InlineData("POSTPONED", "<absent>", SportStats.Domain.Football.FootballMatchStatus.Postponed)]
+    [InlineData("POSTPONED", "<null>", SportStats.Domain.Football.FootballMatchStatus.Postponed)]
+    public void NonFinishedWithNullScoresIsAccepted(string status, string duration, SportStats.Domain.Football.FootballMatchStatus expected)
+    {
+        var match = Assert.Single(Normalize(Fixture(status, null, null, duration)).Matches);
+        Assert.Equal(expected, match.Status);
+        Assert.Equal(status, match.ProviderStatus);
+        Assert.Null(match.HomeGoals.Value); Assert.Null(match.AwayGoals.Value);
+    }
+
+    [Theory]
+    [InlineData("SCHEDULED", 1, 0)]
+    [InlineData("SCHEDULED", 0, 0)]
+    [InlineData("SCHEDULED", 1, null)]
+    [InlineData("SCHEDULED", null, 0)]
+    [InlineData("TIMED", 0, 0)]
+    [InlineData("TIMED", 2, null)]
+    [InlineData("POSTPONED", 0, 0)]
+    [InlineData("POSTPONED", null, 1)]
+    public void NonFinishedWithAnyScoreIsRejected(string status, int? home, int? away) =>
+        AssertInvalid("match.statusScoreContract", Fixture(status, home, away, "REGULAR"));
+
+    [Theory]
+    [InlineData("SCHEDULED", "EXTRA_TIME")]
+    [InlineData("TIMED", "PENALTY_SHOOTOUT")]
+    [InlineData("POSTPONED", "EXTRA_TIME")]
+    [InlineData("POSTPONED", "regular")]
+    public void NonFinishedWithOtherDurationIsRejected(string status, string duration)
+    {
+        AssertInvalid("match.score.duration", Fixture(status, null, null, duration));
+    }
+
+    [Theory]
+    [InlineData("<absent>")]
+    [InlineData("<null>")]
+    [InlineData("EXTRA_TIME")]
+    [InlineData("PENALTY_SHOOTOUT")]
+    public void FinishedWithoutRegularDurationIsRejected(string duration) =>
+        AssertInvalid("match.score.duration", Fixture("FINISHED", 2, 1, duration));
+
+    [Theory]
+    [InlineData(2, 1)]
+    [InlineData(0, 0)]
+    public void FinishedWithBothScoresAndRegularIsAccepted(int home, int away)
+    {
+        var match = Assert.Single(Normalize(Fixture("FINISHED", home, away, "REGULAR")).Matches);
+        Assert.Equal(SportStats.Domain.Football.FootballMatchStatus.Finished, match.Status);
+        Assert.Equal(home, match.HomeGoals.Value); Assert.Equal(away, match.AwayGoals.Value);
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData(2, null)]
+    public void FinishedWithoutBothScoresIsRejected(int? home, int? away) =>
+        AssertInvalid("match.statusScoreContract", Fixture("FINISHED", home, away, "REGULAR"));
+
+    /// <summary>Normalizes a fixed valid payload, so the validator's own reading of the raw score is what is tested:
+    /// the real normalizer refuses a missing score first and would hide it.</summary>
+    private sealed class FixedNormalizer(string matches) : IFootballPayloadNormalizer, IFootballMatchObservationNormalizer
+    {
+        private readonly FootballDataNormalizer inner = new();
+        public NormalizedCompetitionSeason NormalizeCompetition(string json, int queryYear) => inner.NormalizeCompetition(json, queryYear);
+        public NormalizedTeams NormalizeTeams(string json, int queryYear) => inner.NormalizeTeams(json, queryYear);
+        public NormalizedMatches NormalizeMatches(string json, int queryYear) => inner.NormalizeMatches(matches, queryYear);
+        public MatchProviderObservations NormalizeMatchObservations(string json, int queryYear, DateTime retrievedAtUtc) =>
+            inner.NormalizeMatchObservations(matches, queryYear, retrievedAtUtc);
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("null")]
+    [InlineData("array")]
+    public void MissingScoreObjectIsASanitizedFailure(string shape)
+    {
+        var payload = Matches(); var match = payload["matches"]![0]!.AsObject();
+        if (shape == "missing") match.Remove("score"); else match["score"] = shape == "null" ? null : new JsonArray();
+        var normalizer = new FixedNormalizer(Matches().ToJsonString());
+        var error = Assert.Throws<FormatException>(() => new InitialImportValidator(normalizer, normalizer).Normalize(CompetitionJson,
+            TeamsJson, payload.ToJsonString(), 2026, new DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc)));
+        Assert.Equal("Invalid import field: match.score.", error.Message);
+    }
+
+    private static void AssertInvalid(string field, JsonObject payload) =>
+        Assert.Equal("Invalid import field: " + field + ".", Assert.Throws<FormatException>(() => Normalize(payload)).Message);
+
+    [Fact]
+    public void MissingUtcDateIsRejected()
+    {
+        var payload = Fixture("SCHEDULED", null, null, "<absent>"); payload["matches"]![0]!.AsObject().Remove("utcDate");
+        Assert.Equal("Invalid provider field: match.utcDate.", Assert.Throws<FormatException>(() => Normalize(payload)).Message);
+    }
+
+    [Fact]
+    public void KickoffOutsideTheSeasonIsStillRejected()
+    {
+        var payload = Fixture("POSTPONED", null, null, "<null>"); payload["matches"]![0]!["utcDate"] = "2027-08-01T12:00:00Z";
+        AssertInvalid("match.relationships", payload);
+    }
+}

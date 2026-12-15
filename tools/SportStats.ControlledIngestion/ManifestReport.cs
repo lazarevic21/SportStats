@@ -1,0 +1,93 @@
+using System.Globalization;
+using SportStats.Application.Football.InitialImport;
+
+namespace SportStats.ControlledIngestion;
+
+/// <summary>Operator console seam. The real one refuses redirected input before reading anything.</summary>
+internal interface IOperatorConsole
+{
+    TextWriter Out { get; }
+    bool IsInputRedirected { get; }
+    /// <summary>Drops keys typed or pasted before the prompt, so they cannot confirm a preview nobody has seen.</summary>
+    void DiscardPendingInput();
+    Task<string?> ReadLineAsync(CancellationToken token);
+}
+
+internal sealed class SystemConsole(Func<string?>? readLine = null) : IOperatorConsole
+{
+    public TextWriter Out => Console.Out;
+    public bool IsInputRedirected => Console.IsInputRedirected;
+    public void DiscardPendingInput() { while (Console.KeyAvailable) Console.ReadKey(intercept: true); }
+    // Console.In.ReadLineAsync completes synchronously on a real console, so the prompt timeout could never fire.
+    // The read runs on its own background thread instead; on timeout the process exits without waiting for it.
+    public Task<string?> ReadLineAsync(CancellationToken token) => Task.Factory.StartNew(readLine ?? Console.In.ReadLine,
+        CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+}
+
+/// <summary>Sanitized output only: fixed labels, counts, durations, sizes, status codes, ids and digests.
+/// Never a team name, a provider value, a token, a password or a connection string.</summary>
+internal sealed class ManifestReport(TextWriter output)
+{
+    private static string Ms(TimeSpan value) => ((long)value.TotalMilliseconds).ToString(CultureInfo.InvariantCulture) + " ms";
+    private static string N(long value) => value.ToString(CultureInfo.InvariantCulture);
+    private static string Seconds(TimeSpan value) => value.TotalSeconds.ToString("0.000", CultureInfo.InvariantCulture) + " s";
+
+    internal void Line(string text) => output.WriteLine(text);
+
+    internal void Scope(ScopeSnapshot scope)
+    {
+        Line($"scope: competition mappings {N(scope.CompetitionMappings)}, season mappings {N(scope.SeasonMappings)}, "
+            + $"team mappings {N(scope.TeamMappings)} (in season {N(scope.Teams.Count)}), match mappings {N(scope.MatchMappings)} "
+            + $"(in season {N(scope.Matches.Count)}), state rows {N(scope.States.Count)}");
+        foreach (var state in scope.States)
+            Line($"state row: generation {N(state.Generation)}, checkpoint {(state.CurrentCheckpointId is null ? "none" : "set")}, "
+                + $"baseline {(state.ManifestBaselineId is null ? "none" : "set")}, batches {N(state.Batches)}");
+    }
+
+    internal void Captures(CaptureSet captures)
+    {
+        foreach (var response in captures.Responses)
+            Line($"request {Name(response.Request)}: status {N(response.StatusCode)}, {N(response.Bytes)} bytes, {Ms(response.Duration)}");
+        if (captures.Failure is { } failure)
+        {
+            var retry = failure.RetryAfter is TimeSpan delta ? $", Retry-After {Seconds(delta)}"
+                : failure.RetryAfterUtc is DateTimeOffset at ? ", Retry-After " + at.UtcDateTime.ToString("O", CultureInfo.InvariantCulture) : "";
+            Line($"request {Name(failure.Request)}: failed ({failure.Reason}{(failure.StatusCode is int code ? ", status " + N(code) : "")}{retry}); "
+                + "no retry, no further request");
+        }
+        Line($"capture span: {Seconds(captures.Span)} (limit {Seconds(CaptureSet.MaximumSpan)})");
+    }
+
+    internal void CaptureAge(TimeSpan age, TimeSpan limit) =>
+        Line($"capture age before C3: {Seconds(age)} (limit before the first write {Seconds(limit)})");
+
+    internal void Preflight(PreflightReport report)
+    {
+        Line($"{report.Source}: fixtures {N(report.Fixtures)}, teams {N(report.Teams)}, finished {N(report.Finished)}");
+        foreach (var status in report.Statuses)
+            Line($"{report.Source} status {status.Status}: {N(status.Total)} (with utcDate {N(status.WithUtcDate)}, without {N(status.WithoutUtcDate)})");
+        Line($"{report.Source} durations: " + string.Join(", ", report.Durations.Select(x => $"{x.Key} {N(x.Value)}")));
+    }
+
+    internal void Bootstrap(string label, InitialImportResult result)
+    {
+        foreach (var count in result.Counts)
+            Line($"{label} {count.Entity}: created {N(count.Created)}, existing {N(count.Existing)}, rejected {N(count.Rejected)}, "
+                + $"conflicted {N(count.Conflicted)}");
+        foreach (var code in result.Conflicts.GroupBy(x => x.Code).OrderBy(x => x.Key))
+            Line($"{label} conflict {code.Key}: {N(code.Count())}");
+    }
+
+    internal void Rehearsal(RehearsalResult result) =>
+        Line($"rehearsal (in memory, no database): {result.Disposition}{(result.Reason is null ? "" : " (" + result.Reason + ")")}, "
+            + $"reached commit {(result.ReachedCommit ? "yes" : "no")}");
+
+    internal static string Name(CaptureRequest request) => request switch
+    {
+        CaptureRequest.Competition => "1 /v4/competitions/PL",
+        CaptureRequest.Teams => "2 /v4/competitions/PL/teams",
+        CaptureRequest.Matches => "3 /v4/competitions/PL/matches",
+        CaptureRequest.Standings => "4 /v4/competitions/PL/standings?season=2026",
+        _ => "5 /v4/competitions/PL/matches?season=2026"
+    };
+}

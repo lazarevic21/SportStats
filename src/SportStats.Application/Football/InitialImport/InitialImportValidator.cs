@@ -37,15 +37,24 @@ public sealed class InitialImportValidator(IFootballPayloadNormalizer normalizer
                 DateOnly.FromDateTime(match.KickoffUtc) < competition.Season.StartDate ||
                 DateOnly.FromDateTime(match.KickoffUtc) > competition.Season.EndDate)
                 Fail("match.relationships");
-            var scheduled = match.ProviderStatus == "TIMED" && match.Status == FootballMatchStatus.Scheduled &&
+            // I1 (P5-4): SCHEDULED, TIMED and POSTPONED are accepted only with both scores null.
+            var notFinished = (match.ProviderStatus is "SCHEDULED" or "TIMED" && match.Status == FootballMatchStatus.Scheduled
+                    || match.ProviderStatus == "POSTPONED" && match.Status == FootballMatchStatus.Postponed) &&
                 match.HomeGoals.Presence == ScoreFieldPresence.Null && match.AwayGoals.Presence == ScoreFieldPresence.Null;
             var finished = match.ProviderStatus == "FINISHED" && match.Status == FootballMatchStatus.Finished &&
                 match.HomeGoals.Presence == ScoreFieldPresence.Value && match.HomeGoals.Value >= 0 &&
                 match.AwayGoals.Presence == ScoreFieldPresence.Value && match.AwayGoals.Value >= 0;
-            if (!scheduled && !finished) Fail("match.statusScoreContract");
-            // Full-time goals only have the intended meaning for regular-duration league matches.
-            if (!rawMatches[index].GetProperty("score").TryGetProperty("duration", out var duration) ||
-                duration.ValueKind != JsonValueKind.String || duration.GetString() != "REGULAR")
+            if (!notFinished && !finished) Fail("match.statusScoreContract");
+            // A missing or non-object score is a sanitized validation failure, never an exception.
+            var score = default(JsonElement);
+            if (rawMatches[index].ValueKind != JsonValueKind.Object ||
+                !rawMatches[index].TryGetProperty("score", out score) || score.ValueKind != JsonValueKind.Object)
+                Fail("match.score");
+            // Full-time goals only have the intended meaning for regular-duration league matches: FINISHED requires
+            // REGULAR. A non-finished fixture may carry REGULAR, an absent duration or null, nothing else (K4).
+            var hasDuration = score.TryGetProperty("duration", out var duration);
+            var regular = hasDuration && duration.ValueKind == JsonValueKind.String && duration.GetString() == "REGULAR";
+            if (finished ? !regular : hasDuration && duration.ValueKind != JsonValueKind.Null && !regular)
                 Fail("match.score.duration");
         }
         return new(competition.Competition, competition.Season,

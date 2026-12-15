@@ -15,8 +15,19 @@ namespace SportStats.Infrastructure.Persistence.InitialImport;
 public sealed class EfInitialImportStore(SportStatsDbContext context, TimeSpan? maxLockWait = null) : IInitialImportStore
 {
     private readonly TimeSpan lockWait = maxLockWait ?? TimeSpan.FromSeconds(15);
+    // Null for the public constructor, which keeps its sportstats_test/sportstats_app pin below.
+    private readonly InitialImportTarget? allowlistedTarget;
     // Release gate: only enable after guarded PostgreSQL atomicity verification.
     internal static bool ApplySafetyVerified => false;
+
+    // P5-4 (K2): internal overload for the controlled ingestion tool. The allowlist is exactly one pair.
+    internal EfInitialImportStore(SportStatsDbContext context, InitialImportTarget target, TimeSpan? maxLockWait = null)
+        : this(context, maxLockWait)
+    {
+        if (!InitialImportTargets.IsAllowlisted(target))
+            throw new InvalidOperationException("Importer target is not allowlisted.");
+        allowlistedTarget = target;
+    }
 
     public async Task<Guid> ResolveFootballSportIdAsync(CancellationToken cancellationToken = default)
     {
@@ -174,7 +185,9 @@ public sealed class EfInitialImportStore(SportStatsDbContext context, TimeSpan? 
                 input.Matches[i].Competition is not EntityReference<SportStats.Domain.Platform.Competition>.External mr || mr.Identity != competition.Identity ||
                 DateOnly.FromDateTime(m.KickoffUtc) < season.StartDate || DateOnly.FromDateTime(m.KickoffUtc) > season.EndDate)
                 return (null, new(IdentityResolutionFailureCode.RelationshipConflict, $"Matches[{i}]", "Match identity, season or participants do not match the selected import."));
-            var scheduled = m.ProviderStatus == "TIMED" && m.Status == FootballMatchStatus.Scheduled && m.HomeGoals.Presence == ScoreFieldPresence.Null && m.AwayGoals.Presence == ScoreFieldPresence.Null && m.HomeGoals.Value is null && m.AwayGoals.Value is null;
+            // I1 (P5-4): SCHEDULED, TIMED and POSTPONED are accepted only with both scores null.
+            var scheduled = (m.ProviderStatus is "SCHEDULED" or "TIMED" && m.Status == FootballMatchStatus.Scheduled
+                || m.ProviderStatus == "POSTPONED" && m.Status == FootballMatchStatus.Postponed) && m.HomeGoals.Presence == ScoreFieldPresence.Null && m.AwayGoals.Presence == ScoreFieldPresence.Null && m.HomeGoals.Value is null && m.AwayGoals.Value is null;
             var finished = m.ProviderStatus == "FINISHED" && m.Status == FootballMatchStatus.Finished && m.HomeGoals.Presence == ScoreFieldPresence.Value && m.AwayGoals.Presence == ScoreFieldPresence.Value && m.HomeGoals.Value >= 0 && m.AwayGoals.Value >= 0;
             if ((!scheduled && !finished) || m.Matchday is null or <= 0 || m.KickoffUtc.Kind != DateTimeKind.Utc)
                 return (null, new(IdentityResolutionFailureCode.InvalidInput, $"Matches[{i}]", "Unsupported status, score, kickoff or matchday."));
@@ -188,6 +201,11 @@ public sealed class EfInitialImportStore(SportStatsDbContext context, TimeSpan? 
     }
     private async Task VerifyTargetAsync(CancellationToken token)
     {
+        if (allowlistedTarget is InitialImportTarget target)
+        {
+            await VerifyAllowlistedTargetAsync(target, token);
+            return;
+        }
         var connection = context.Database.GetDbConnection();
         try
         {
@@ -211,6 +229,35 @@ public sealed class EfInitialImportStore(SportStatsDbContext context, TimeSpan? 
             Enumerable.Range(3, 5).Any(reader.GetBoolean))
             throw new InvalidOperationException("Importer database identity or role safety verification failed.");
     }
+    // K2: separate check for the internal overload. Same rules as above, applied to the one allowlisted pair,
+    // plus the session role setting. Any other database or role is refused before any query.
+    private async Task VerifyAllowlistedTargetAsync(InitialImportTarget target, CancellationToken token)
+    {
+        const string refused = "Importer requires the explicit nonpooled allowlisted target configuration.";
+        var (database, role) = InitialImportTargets.Pair(target);
+        var connection = context.Database.GetDbConnection();
+        try
+        {
+            var settings = new NpgsqlConnectionStringBuilder(connection.ConnectionString);
+            if (settings.Database != database || settings.Username != role || settings.Enlist || settings.Pooling)
+                throw new InvalidOperationException(refused);
+        }
+        catch
+        {
+            throw new InvalidOperationException(refused);
+        }
+        if (connection.State != ConnectionState.Open)
+        {
+            await context.Database.OpenConnectionAsync(token);
+        }
+        await using var command = connection.CreateCommand();
+        command.Transaction = context.Database.CurrentTransaction?.GetDbTransaction();
+        command.CommandText = "SELECT current_database(), current_user, session_user, r.rolsuper, r.rolcreatedb, r.rolcreaterole, r.rolbypassrls, EXISTS (SELECT 1 FROM pg_catalog.pg_roles elevated WHERE (elevated.rolsuper OR elevated.rolcreatedb OR elevated.rolcreaterole OR elevated.rolbypassrls) AND pg_catalog.pg_has_role(current_user, elevated.oid, 'MEMBER')), pg_catalog.current_setting('role') FROM pg_catalog.pg_roles r WHERE r.rolname = current_user";
+        await using var reader = await command.ExecuteReaderAsync(token);
+        if (!await reader.ReadAsync(token) || reader.GetString(0) != database || reader.GetString(1) != role || reader.GetString(2) != role ||
+            Enumerable.Range(3, 5).Any(reader.GetBoolean) || reader.GetString(8) != "none")
+            throw new InvalidOperationException("Importer database identity or role safety verification failed.");
+    }
     private static InitialImportResult Failure(IdentityResolutionFailure failure)
     {
         var entity = failure.Field.Split('[', '.')[0];
@@ -218,4 +265,24 @@ public sealed class EfInitialImportStore(SportStatsDbContext context, TimeSpan? 
         return new(false, [new(entity, 0, 0, rejected ? 1 : 0, rejected ? 0 : 1)], [failure]);
     }
     private static InitialImportResult WithoutCreates(InitialImportResult result) => result with { Counts = result.Counts.Select(x => x with { Created = 0 }).ToArray() };
+}
+
+/// <summary>P5-4 (K2): the only targets the internal overload accepts. The commit probe is used up and is not listed.</summary>
+internal enum InitialImportTarget
+{
+    TrialIngest = 1
+}
+
+internal static class InitialImportTargets
+{
+    internal const string TrialDatabase = "sportstats_ingest_trial";
+    internal const string IngestRole = "sportstats_ingest";
+
+    internal static bool IsAllowlisted(InitialImportTarget target) => target == InitialImportTarget.TrialIngest;
+
+    internal static (string Database, string Role) Pair(InitialImportTarget target) => target switch
+    {
+        InitialImportTarget.TrialIngest => (TrialDatabase, IngestRole),
+        _ => throw new InvalidOperationException("Importer target is not allowlisted.")
+    };
 }

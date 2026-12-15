@@ -19,6 +19,7 @@
     <ProjectReference Include="../../src/SportStats.Api/SportStats.Api.csproj" />
     <ProjectReference Include="../../tools/SportStats.ProviderValidation/SportStats.ProviderValidation.csproj" />
     <ProjectReference Include="../../tools/SportStats.InitialImport/SportStats.InitialImport.csproj" />
+    <ProjectReference Include="../../tools/SportStats.ControlledIngestion/SportStats.ControlledIngestion.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../../tools/SportStats.InitialImport.Verification/DisposableVerificationContract.cs" Link="DisposableVerificationContract.cs" />
