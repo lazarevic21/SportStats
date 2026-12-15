@@ -170,9 +170,8 @@ public sealed class CapturePreflightTests
         Assert.Equal((380, 20, 95), (report.Fixtures, report.Teams, report.Finished));
         Assert.Equal(new StatusCount("SCHEDULED", 2, 2, 0), report.Statuses.Single(x => x.Status == "SCHEDULED"));
         Assert.Equal(new StatusCount("POSTPONED", 1, 1, 0), report.Statuses.Single(x => x.Status == "POSTPONED"));
-        Assert.Equal(1, report.Durations["null"]);
-        Assert.Equal(1, report.Durations["absent"]);
-        Assert.Equal(378, report.Durations["REGULAR"]);
+        Assert.Equal([new("FINISHED", 95, 0, 0, 0), new("POSTPONED", 1, 0, 0, 0), new("SCHEDULED", 0, 1, 1, 0), new("TIMED", 282, 0, 0, 0)],
+            report.Durations);
     }
 
     [Theory]
@@ -225,7 +224,9 @@ public sealed class CapturePreflightTests
             Status = status, DurationPresent = duration != "<absent>", Duration = duration == "<null>" ? null : duration
         }).MatchesJson);
         Assert.Equal(accepted ? Array.Empty<string>() : ["duration_not_allowed"], report.Refusals);
-        Assert.DoesNotContain(report.Durations.Keys, x => x is "EXTRA_TIME" or "PENALTY_SHOOTOUT" or "regular");
+        // A value other than REGULAR is counted, never kept.
+        Assert.Equal(duration is "EXTRA_TIME" or "PENALTY_SHOOTOUT" or "regular" ? 1 : 0, report.Durations.Sum(x => x.Other));
+        Assert.Equal(380, report.Durations.Sum(x => x.Regular + x.Absent + x.Null + x.Other));
     }
 
     [Fact]

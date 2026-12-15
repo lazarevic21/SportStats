@@ -15,7 +15,7 @@ internal static class ExitCodes
     internal const int Cancelled = 130;
 }
 
-/// <summary>The P5-4 flow. Capture (5 or 2 GETs) -> T1 -> I1 -> read-only previews -> rehearsal -> typed phrase ->
+/// <summary>The P5-4 flow. Capture (5 or 2 GETs) -> T1 -> I1 -> bootstrap list check -> read-only previews -> rehearsal -> typed phrase ->
 /// C1 bootstrap -> C2 state row -> C3 combined session. Each commit is separate (R4); every stop prints the last
 /// confirmed state and the one allowed recovery. No retry anywhere.</summary>
 internal sealed class ControlledIngestionRunner(Func<ITrialDatabase> trialFactory, Func<IReaderDatabase> readerFactory,
@@ -175,6 +175,10 @@ internal sealed class ControlledIngestionRunner(Func<ITrialDatabase> trialFactor
                 return Stop(mode, "bootstrap_validation_failed");
             }
             report.Line($"bootstrap validation (I1): teams {bundle.Teams.Count}, matches {bundle.Matches.Count}");
+            // C1 commits on its own, so a bootstrap list that C3 could not use must stop here, whatever the verdict says.
+            var lists = BootstrapListCheck.Compare(bundle, seasonMatches.Json, standings.Json);
+            report.BootstrapList(lists);
+            if (!lists.Accepted) return Stop(mode, BootstrapListCheck.Reason);
             if (bootstrapPath)
             {
                 var sportId = await trial.ResolveFootballSportIdAsync(token);

@@ -350,6 +350,160 @@ public sealed class ControlledIngestionRunnerTests
         Assert.Empty(harness.Trial.Writes);
     }
 
+    // ---- Bootstrap list (requests 1-3) against the season list (request 5), before C1 ----
+
+    // Distinctive ids: if one ever reached the output, the assertions would find it.
+    private const int OtherFixtureId = 987654321;
+    private const int OtherTeam = 765432000;
+
+    private static Harness WithBootstrap(SyntheticCaptures bootstrap, SyntheticCaptures? season = null) => new()
+    {
+        Trial = EmptyThenBootstrapped(), Captures = season ?? new SyntheticCaptures(),
+        Console = new FakeConsole(ControlledIngestionRunner.CommitPhrase),
+        Configure = handler =>
+        {
+            handler.Ok("/v4/competitions/PL", bootstrap.CompetitionJson);
+            handler.Ok("/v4/competitions/PL/teams", bootstrap.TeamsJson);
+            handler.Ok("/v4/competitions/PL/matches", bootstrap.MatchesJson);
+        }
+    };
+
+    private static SyntheticCaptures Without(int index)
+    {
+        var captures = new SyntheticCaptures();
+        captures.Fixtures.RemoveAt(index);
+        return captures;
+    }
+
+    private static Harness ListMismatch(string scenario)
+    {
+        var other = new SyntheticCaptures();
+        switch (scenario)
+        {
+            case "bootstrap-379": return WithBootstrap(Without(1));
+            case "season-379": return WithBootstrap(new(), Without(1));
+            case "both-379": return WithBootstrap(Without(1), Without(1));
+            case "season-381":
+                other.Fixtures.Add(other.Fixtures[1] with { Id = OtherFixtureId });
+                return WithBootstrap(new(), other);
+            case "same-count-other-id": return WithBootstrap(other.With(1, f => f with { Id = OtherFixtureId }));
+            case "season-repeats-an-id": return WithBootstrap(new(), other.With(1, f => f with { Id = other.Fixtures[2].Id }));
+            case "season-copies-a-row":
+                other.Fixtures.Add(other.Fixtures[1]);
+                return WithBootstrap(new(), other);
+            case "swapped-home-away": return WithBootstrap(other.With(1, f => f with { Home = f.Away, Away = f.Home }));
+            case "other-season-id":
+                return WithBootstrap(new() { MatchSeason = new { id = 2502, startDate = "2026-08-21", endDate = "2027-05-30" } },
+                    new() { MatchSeason = new { id = 2503, startDate = "2026-08-21", endDate = "2027-05-30" } });
+            case "other-season-start": return WithBootstrap(new(), new() { MatchSeason = new { id = 2502, startDate = "2026-08-20", endDate = "2027-05-30" } });
+            case "other-season-end": return WithBootstrap(new(), new() { MatchSeason = new { id = 2502, startDate = "2026-08-21", endDate = "2027-05-31" } });
+            case "standings-other-start": return WithBootstrap(new(), new() { StandingsSeason = new { id = 2502, startDate = "2026-08-20", endDate = "2027-05-30" } });
+            case "standings-other-end": return WithBootstrap(new(), new() { StandingsSeason = new { id = 2502, startDate = "2026-08-21", endDate = "2027-05-31" } });
+            case "other-competition": return WithBootstrap(new() { CompetitionId = 2022 });
+            case "extra-team-in-team-list":
+                other.TeamNumbers.Add(OtherTeam);
+                return WithBootstrap(other);
+            default: // other-team-set: one club replaced by another everywhere in requests 2 and 3
+                other.TeamNumbers[19] = OtherTeam;
+                for (var i = 0; i < other.Fixtures.Count; i++)
+                    other.With(i, f => f with { Home = f.Home == 20 ? OtherTeam : f.Home, Away = f.Away == 20 ? OtherTeam : f.Away });
+                return WithBootstrap(other);
+        }
+    }
+
+    public static TheoryData<string, string, string, string> ListMismatches => new()
+    {
+        { "bootstrap-379", "bootstrap 379, season 380 (expected 380), missing 1, extra 0, repeated or unreadable 0, different teams or season 0", "20|20|0|0", "20|20|0|0" },
+        { "season-379", "bootstrap 380, season 379 (expected 380), missing 0, extra 1, repeated or unreadable 0, different teams or season 0", "20|20|0|0", "20|20|0|0" },
+        { "both-379", "bootstrap 379, season 379 (expected 380), missing 0, extra 0, repeated or unreadable 0, different teams or season 0", "20|20|0|0", "20|20|0|0" },
+        { "season-381", "bootstrap 380, season 381 (expected 380), missing 1, extra 0, repeated or unreadable 0, different teams or season 0", "20|20|0|0", "20|20|0|0" },
+        { "same-count-other-id", "bootstrap 380, season 380 (expected 380), missing 1, extra 1, repeated or unreadable 0, different teams or season 0", "20|20|0|0", "20|20|0|0" },
+        { "season-repeats-an-id", "bootstrap 380, season 379 (expected 380), missing 0, extra 1, repeated or unreadable 1, different teams or season 1", "20|20|0|0", "20|20|0|0" },
+        { "season-copies-a-row", "bootstrap 380, season 380 (expected 380), missing 0, extra 0, repeated or unreadable 1, different teams or season 0", "20|20|0|0", "20|20|0|0" },
+        { "swapped-home-away", "bootstrap 380, season 380 (expected 380), missing 0, extra 0, repeated or unreadable 0, different teams or season 1", "20|20|0|0", "20|20|0|0" },
+        { "other-season-id", "bootstrap 380, season 380 (expected 380), missing 0, extra 0, repeated or unreadable 0, different teams or season 380", "20|20|0|0", "20|20|0|0" },
+        { "other-season-start", "bootstrap 380, season 380 (expected 380), missing 0, extra 0, repeated or unreadable 0, different teams or season 380", "20|20|0|0", "20|20|0|0" },
+        { "other-season-end", "bootstrap 380, season 380 (expected 380), missing 0, extra 0, repeated or unreadable 0, different teams or season 380", "20|20|0|0", "20|20|0|0" },
+        { "standings-other-start", "bootstrap 380, season 380 (expected 380), missing 0, extra 0, repeated or unreadable 0, different teams or season 0", "20|20|0|0", "20|20|0|0" },
+        { "standings-other-end", "bootstrap 380, season 380 (expected 380), missing 0, extra 0, repeated or unreadable 0, different teams or season 0", "20|20|0|0", "20|20|0|0" },
+        { "other-competition", "bootstrap 380, season 380 (expected 380), missing 0, extra 0, repeated or unreadable 0, different teams or season 0", "20|20|0|0", "20|20|0|0" },
+        { "extra-team-in-team-list", "bootstrap 380, season 380 (expected 380), missing 0, extra 0, repeated or unreadable 0, different teams or season 0", "20|20|0|0", "21|20|0|1" },
+        { "other-team-set", "bootstrap 380, season 380 (expected 380), missing 0, extra 0, repeated or unreadable 0, different teams or season 38", "20|20|1|1", "20|20|1|1" }
+    };
+
+    [Theory]
+    [MemberData(nameof(ListMismatches))]
+    public async Task ABootstrapListThatDiffersFromTheSeasonListStopsBeforeC1(string scenario, string fixtures, string fixtureTeams, string teamList)
+    {
+        static string Teams(string counts) => string.Format(System.Globalization.CultureInfo.InvariantCulture,
+            "bootstrap {0}, season {1} (expected 20), missing {2}, extra {3}", counts.Split('|'));
+        foreach (var mode in new[] { "--preview", "--commit" })
+        {
+            var harness = ListMismatch(scenario);
+            Assert.Equal(ExitCodes.Stopped, await harness.RunAsync(mode));
+            var lines = harness.Console.Output.Split(Environment.NewLine);
+            Assert.Contains("bootstrap list check fixtures: " + fixtures, lines);
+            Assert.Contains("bootstrap list check teams in fixtures: " + Teams(fixtureTeams), lines);
+            Assert.Contains("bootstrap list check team list: " + Teams(teamList), lines);
+            Assert.Contains("bootstrap list check season and competition: different standings season "
+                + (scenario.StartsWith("standings-", StringComparison.Ordinal) ? "1" : "0")
+                + ", different competition " + (scenario == "other-competition" ? "1" : "0"), lines);
+            Assert.DoesNotContain("2022", harness.Console.Output);
+            Assert.Contains((mode == "--preview" ? "would stop: " : "stop: ") + "bootstrap_list_mismatch", lines);
+            Assert.Contains("state: nothing written", lines);
+            Assert.DoesNotContain(ControlledIngestionRunner.PassLine, harness.Console.Output);
+            Assert.DoesNotContain("preview-bootstrap", harness.Trial.Operations);
+            Assert.Equal(0, harness.Console.Reads);
+            Assert.Empty(harness.Trial.Writes);
+            Assert.DoesNotContain("987654321", harness.Console.Output);
+            Assert.DoesNotContain("765432", harness.Console.Output);
+            Assert.DoesNotContain(SyntheticCaptures.TeamNameMarker, harness.Console.Output);
+        }
+    }
+
+    [Fact]
+    public async Task EqualListsInAnotherOrderPassAndPrintTheCounts()
+    {
+        var reversed = new SyntheticCaptures();
+        reversed.Fixtures.Reverse();
+        var harness = WithBootstrap(reversed);
+        Assert.Equal(ExitCodes.Success, await harness.RunAsync());
+        Assert.Equal(ControlledIngestionRunner.PassLine, harness.Console.LastLine);
+        var lines = harness.Console.Output.Split(Environment.NewLine);
+        Assert.Contains("bootstrap list check fixtures: bootstrap 380, season 380 (expected 380), missing 0, extra 0, "
+            + "repeated or unreadable 0, different teams or season 0", lines);
+        Assert.Contains("bootstrap list check team list: bootstrap 20, season 20 (expected 20), missing 0, extra 0", lines);
+        Assert.Contains("bootstrap list check season and competition: different standings season 0, different competition 0", lines);
+    }
+
+    [Fact]
+    public async Task DurationsArePrintedPerStatusForBothLists()
+    {
+        var harness = new Harness
+        {
+            Trial = EmptyThenBootstrapped(),
+            Captures = new SyntheticCaptures().With(1, f => f with { DurationPresent = false }).With(2, f => f with { Duration = null })
+                .With(3, f => f with { Status = "POSTPONED", Duration = null })
+        };
+        Assert.Equal(ExitCodes.Success, await harness.RunAsync());
+        var lines = harness.Console.Output.Split(Environment.NewLine);
+        foreach (var source in new[] { "season matches", "bootstrap matches" })
+        {
+            Assert.Equal([$"{source} durations FINISHED: REGULAR 95, absent 0, null 0", $"{source} durations POSTPONED: REGULAR 0, absent 0, null 1",
+                $"{source} durations TIMED: REGULAR 282, absent 1, null 1"], lines.Where(x => x.StartsWith(source + " durations", StringComparison.Ordinal)));
+        }
+    }
+
+    [Fact]
+    public async Task AnotherDurationValueIsCountedButNeverPrinted()
+    {
+        var harness = new Harness { Trial = EmptyThenBootstrapped(), Captures = new SyntheticCaptures().With(1, f => f with { Duration = "EXTRA_TIME" }) };
+        Assert.Equal(ExitCodes.Stopped, await harness.RunAsync());
+        Assert.Contains("season matches durations TIMED: REGULAR 284, absent 0, null 0, other 1", harness.Console.Output);
+        Assert.Equal("would stop: duration_not_allowed", harness.Console.LastLine);
+        Assert.DoesNotContain("EXTRA_TIME", harness.Console.Output);
+    }
+
     // ---- After C1: the state row is read again ----
 
     [Theory]
@@ -691,7 +845,9 @@ public sealed class ControlledIngestionRunnerTests
         await Run(new Harness(), "--lookup", "bootstrap");
         await Run(new Harness { Reader = new FakeReaderDatabase { Rows = [new(Guid.NewGuid(), secret, 1, IngestionBatchOutcome.Published)] } },
             "--lookup", "batch", "--state", Guid.NewGuid().ToString("D"), "--key", "k", "--fingerprint", new string('a', 64));
-        Assert.Equal(18, outputs.Count);
+        foreach (var scenario in new[] { "bootstrap-379", "same-count-other-id", "other-team-set" })
+            await Run(ListMismatch(scenario), "--commit");
+        Assert.Equal(21, outputs.Count);
         foreach (var output in outputs)
         {
             Assert.NotEmpty(output);

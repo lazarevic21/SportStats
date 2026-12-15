@@ -66,8 +66,23 @@ internal sealed class ManifestReport(TextWriter output)
         Line($"{report.Source}: fixtures {N(report.Fixtures)}, teams {N(report.Teams)}, finished {N(report.Finished)}");
         foreach (var status in report.Statuses)
             Line($"{report.Source} status {status.Status}: {N(status.Total)} (with utcDate {N(status.WithUtcDate)}, without {N(status.WithoutUtcDate)})");
-        Line($"{report.Source} durations: " + string.Join(", ", report.Durations.Select(x => $"{x.Key} {N(x.Value)}")));
+        foreach (var duration in report.Durations)
+            Line($"{report.Source} durations {duration.Status}: REGULAR {N(duration.Regular)}, absent {N(duration.Absent)}, "
+                + $"null {N(duration.Null)}{(duration.Other == 0 ? "" : ", other " + N(duration.Other))}");
     }
+
+    internal void BootstrapList(BootstrapListReport lists)
+    {
+        Line($"bootstrap list check fixtures: {Compared(lists.Fixtures, BootstrapListCheck.ExpectedFixtures)}, "
+            + $"repeated or unreadable {N(lists.Repeated)}, different teams or season {N(lists.DetailsDifferent)}");
+        Line($"bootstrap list check teams in fixtures: {Compared(lists.FixtureTeams, BootstrapListCheck.ExpectedTeams)}");
+        Line($"bootstrap list check team list: {Compared(lists.TeamList, BootstrapListCheck.ExpectedTeams)}");
+        Line($"bootstrap list check season and competition: different standings season {N(lists.StandingsSeasonDifferent)}, "
+            + $"different competition {N(lists.CompetitionDifferent)}");
+    }
+
+    private static string Compared(ListDifference x, int expected) =>
+        $"bootstrap {N(x.Compared)}, season {N(x.Season)} (expected {N(expected)}), missing {N(x.Missing)}, extra {N(x.Extra)}";
 
     internal void Bootstrap(string label, InitialImportResult result)
     {

@@ -26,6 +26,12 @@ internal sealed class SyntheticCaptures
         bool DurationPresent, DateTime? KickoffUtc);
 
     internal List<Fixture> Fixtures { get; }
+    internal List<int> TeamNumbers { get; } = Enumerable.Range(1, 20).ToList();
+    internal object MatchSeason { get; init; } = Season;
+    internal object StandingsSeason { get; init; } = Season;
+    /// <summary>The competition id in requests 1 to 3 and 5; the standings always carry 2021.</summary>
+    internal int CompetitionId { get; init; } = 2021;
+    private object MatchCompetition => new { id = CompetitionId, code = "PL", name = "Premier League" };
 
     internal SyntheticCaptures()
     {
@@ -52,13 +58,13 @@ internal sealed class SyntheticCaptures
 
     internal string CompetitionJson => JsonSerializer.Serialize(new
     {
-        id = 2021, code = "PL", name = "Premier League", currentSeason = Season
+        id = CompetitionId, code = "PL", name = "Premier League", currentSeason = Season
     });
 
     internal string TeamsJson => JsonSerializer.Serialize(new
     {
-        count = 20, competition = Competition, season = Season,
-        teams = Enumerable.Range(1, 20).Select(t => new { id = 100 + t, name = TeamName(t) })
+        count = TeamNumbers.Count, competition = MatchCompetition, season = Season,
+        teams = TeamNumbers.Select(t => new { id = 100 + t, name = TeamName(t) })
     });
 
     internal string MatchesJson
@@ -74,7 +80,7 @@ internal sealed class SyntheticCaptures
                 if (f.DurationPresent) score["duration"] = f.Duration;
                 var match = new Dictionary<string, object?>
                 {
-                    ["id"] = f.Id, ["competition"] = Competition, ["season"] = Season,
+                    ["id"] = f.Id, ["competition"] = MatchCompetition, ["season"] = MatchSeason,
                     ["homeTeam"] = new { id = 100 + f.Home, name = TeamName(f.Home) },
                     ["awayTeam"] = new { id = 100 + f.Away, name = TeamName(f.Away) },
                     ["status"] = f.Status, ["matchday"] = index / 10 + 1, ["stage"] = "REGULAR_SEASON", ["group"] = null,
@@ -85,7 +91,7 @@ internal sealed class SyntheticCaptures
             });
             return JsonSerializer.Serialize(new
             {
-                competition = Competition, filters = new { season = 2026 }, resultSet = new { count = Fixtures.Count }, matches
+                competition = MatchCompetition, filters = new { season = 2026 }, resultSet = new { count = Fixtures.Count }, matches
             });
         }
     }
@@ -108,7 +114,7 @@ internal sealed class SyntheticCaptures
             }).OrderByDescending(x => 3 * x.w + x.d).ThenBy(x => x.team).ToArray();
             return JsonSerializer.Serialize(new
             {
-                competition = Competition, season = Season,
+                competition = Competition, season = StandingsSeason,
                 standings = new[]
                 {
                     new

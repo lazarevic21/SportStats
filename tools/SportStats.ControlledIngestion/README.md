@@ -15,6 +15,13 @@ with its own approval.
 | `--lookup bootstrap` | 0 | `sportstats_trial_reader`, read-only | none |
 | `--lookup batch --state <guid> --key <key> --fingerprint <hex>` | 0 | `sportstats_trial_reader`, read-only | none |
 
+Before C1, and in the `--preview` verdict, the tool compares the bootstrap list (requests 1 to 3) with the season list
+(request 5): 380 fixtures and 20 teams in each, the same provider ids, and the same teams and season per fixture. The
+standings (request 4) must have the same season, and the competition must be 2021. Any difference stops with `bootstrap_list_mismatch` and prints counts only. `--ingest` makes no bootstrap requests, so this
+check does not apply to it.
+
+Every run needs its own approval, and runs are at least 2 minutes apart (plan, "P5-5 decisions and tool fix").
+
 Redirected input is refused at the prompt. No answer within 120 s writes nothing.
 
 The first write (C1, or C2 in `--ingest` mode) starts only if the first provider request was sent at most 10 minutes

@@ -5,8 +5,11 @@ namespace SportStats.ControlledIngestion;
 /// <summary>Sanitized counts only. No team name, identifier or other provider value is retained.</summary>
 internal sealed record StatusCount(string Status, int Total, int WithUtcDate, int WithoutUtcDate);
 
+/// <summary>Fixtures of one status per score.duration value. Any value other than REGULAR is only counted as "other".</summary>
+internal sealed record DurationCount(string Status, int Regular, int Absent, int Null, int Other);
+
 internal sealed record PreflightReport(string Source, int Fixtures, int Teams, int Finished,
-    IReadOnlyList<StatusCount> Statuses, IReadOnlyDictionary<string, int> Durations, IReadOnlyList<string> Refusals)
+    IReadOnlyList<StatusCount> Statuses, IReadOnlyList<DurationCount> Durations, IReadOnlyList<string> Refusals)
 {
     internal bool Accepted => Refusals.Count == 0;
 }
@@ -24,7 +27,7 @@ internal static class CapturePreflight
     {
         var refusals = new SortedSet<string>(StringComparer.Ordinal);
         var statuses = new Dictionary<string, int[]>(StringComparer.Ordinal);
-        var durations = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        var durations = new SortedDictionary<string, DurationCount>(StringComparer.Ordinal);
         var teams = new HashSet<string>(StringComparer.Ordinal);
         int fixtures = 0, finished = 0;
         try
@@ -51,7 +54,14 @@ internal static class CapturePreflight
                     && score.TryGetProperty("duration", out var d))
                     duration = d.ValueKind == JsonValueKind.Null ? "null"
                         : d.ValueKind == JsonValueKind.String && d.GetString() == "REGULAR" ? "REGULAR" : "other";
-                durations[duration] = durations.GetValueOrDefault(duration) + 1;
+                var seen = durations.TryGetValue(status, out var previous) ? previous : new DurationCount(status, 0, 0, 0, 0);
+                durations[status] = duration switch
+                {
+                    "REGULAR" => seen with { Regular = seen.Regular + 1 },
+                    "absent" => seen with { Absent = seen.Absent + 1 },
+                    "null" => seen with { Null = seen.Null + 1 },
+                    _ => seen with { Other = seen.Other + 1 }
+                };
                 // K4 on every matches capture (QA review M1): FINISHED needs REGULAR; a non-finished fixture allows
                 // REGULAR, absent or null only.
                 if (Accepted.Contains(status) && (status == "FINISHED" ? duration != "REGULAR" : duration == "other"))
@@ -68,6 +78,6 @@ internal static class CapturePreflight
         }
         var ordered = statuses.OrderBy(x => x.Key, StringComparer.Ordinal)
             .Select(x => new StatusCount(x.Key, x.Value[0], x.Value[1], x.Value[2])).ToArray();
-        return new(source, fixtures, teams.Count, finished, ordered, durations, refusals.ToArray());
+        return new(source, fixtures, teams.Count, finished, ordered, durations.Values.ToArray(), refusals.ToArray());
     }
 }
