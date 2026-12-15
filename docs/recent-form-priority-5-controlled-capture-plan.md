@@ -2117,9 +2117,80 @@ The reviewers proved that the stop comes before any write and before the prompt,
 printed, and that `src/` is unchanged. The security role did not re-check the two later conditions; QA confirmed that the
 new line prints only 0 or 1.
 
-## P5-5 runbook, 2026-12-15: dry run (`--preview`)
+## P5-5 record, attempt 1, 2026-12-15: stopped, nothing written
 
-Status: written, not run. You run it once, in one Windows PowerShell session, from the worktree root
+The user ran the runbook once. HEAD was `66947ef`, with a clean tree, when the result arrived. The Tech Lead read the capture file `.local/p5-5-dry-run.txt` and
+connected to nothing. The output of the other preconditions was not received.
+
+**Clock (user's report).** The check after the run showed +0.627 s twice, so the local clock was about 0.6 s behind. That is
+inside the 1 s limit of step 1.3. The Windows Time service has since been started and synced at 22:53:15, after the run. The
+user checks the offset again before attempt 2.
+
+**Result:** `would stop: rehearsal_coverage_not_eligible`, `exit=1`, `state: nothing written`.
+
+| What passed | Evidence |
+| --- | --- |
+| Login, identity and marker | `sportstats_ingest` on the trial database; the first real use of the tool's read paths there |
+| Scope | empty: all counts 0, so the full path |
+| Capture | 5 times status 200; 89 to 808 ms each; span 29.967 s |
+| Fixtures (both lists) | 380 fixtures, 20 teams; FINISHED 149, TIMED 231; all with `utcDate`; every duration REGULAR |
+| I1 | 20 teams, 380 matches. R6 is answered: the season-less requests return season 2502 |
+| List check | all differences 0 |
+| Bootstrap preview | 1, 1, 20, 380, 20 and 402 to create; no conflict |
+
+Still open from R1: no SCHEDULED or POSTPONED fixture exists now, so their `utcDate` and duration stay unverified.
+
+**Every condition behind `coverage_not_eligible`.** The code is raised in one place, `CombinedIngestionOperation.cs:273-274`,
+when `CoverageValidator` returns any reason. It drops the reasons, so the tool could not show them. The file is
+`CoverageValidator.cs` unless stated.
+
+| Reason | Line | With this capture |
+| --- | --- | --- |
+| `team_statistics_mismatch` | 141-143 | **Possible.** The only check of the standings against the results; no count covers it |
+| `observation_time_invalid` | 111-113 | **Barely possible** with a clock 0.6 s behind: a fixture would have to be updated within about 0.6 s before the response, if the provider's clock is right. The other parts cannot occur: one monotonic clock, and UTC values |
+| `finished_fields_conflict` | 126-129 | **Possible**, only through a FINISHED fixture with a kickoff after the cutoff. Duration and scores are checked earlier (T1, `ValidateSource`) |
+| `unfinished_fields_conflict` | 121-123 | **Barely possible**: a TIMED fixture with a score in request 5 but not in request 3 (I1 refuses it there), so only if it changed within about 15 s |
+| `manifest_incomplete` | 82-84 | **Barely possible**: the same home and away pair listed twice. The other parts are ruled out by 380 distinct fixtures |
+| `invalid_request`, `invalid_bounds` | 20-33, 58-60 | Ruled out: 20 teams, 380 fixtures, fixed profile |
+| `invalid_scope`, `scope_mismatch`, `missing_evidence_identity`, `canonical_version_mismatch`, `manifest_*`, `snapshot_*`, `freshness_*` states | 35-46 | Ruled out: set by the tool itself from constants and new IDs |
+| `invalid_freshness_evidence`, `canonical_verification_stale` | 47-51 | Ruled out: the rehearsal uses one reading for both times, taken after the capture |
+| `checkpoint_invalidated` | 52 | Ruled out: never set by the tool |
+| `participant_mapping_*` | 66-70 | Ruled out: exactly 20 distinct teams |
+| `manifest_identity_invalid`, `manifest_duplicate_fixture`, `observation_identity_invalid`, `observation_scope_mismatch`, `duplicate_observation`, `fixture_identity_conflict`, `fixture_coverage_incomplete` | 77-78, 93-96, 133-134 | Ruled out: 380 distinct fixtures, and both lists are built from the same request |
+| `provenance_*`, `match_version_mismatch` | 98-110 | Ruled out: set by the tool itself |
+| `kickoff_unverified`, `status_unverified`, `score_invalid` | 115-118 | Ruled out: all 380 have `utcDate`; only FINISHED and TIMED; a negative score is refused earlier |
+| `standings_participant_*` | 139-140, 146 | Ruled out: the normalizer requires 20 distinct rows, and the rehearsal requires the same 20 teams |
+
+**Assessment, not proven:** `team_statistics_mismatch` is the most likely. The file was written at 22:50 local time, when
+evening matches may just have ended. The provider can update the standings and the match list at different moments. The
+measured clock offset is too small to explain the refusal, except by a rare coincidence. The payloads are not stored, so this run cannot say more.
+
+**Tool change (tool only; `src/` unchanged).** On `coverage_not_eligible` the rehearsal runs the same public validator on the
+same evidence again and prints its reasons, plus counts or seconds (`CoverageDiagnosis.cs`):
+- teams whose standings differ, per field, which side has more games, and both totals;
+- fixtures updated after the retrieval, and the latest update minus the retrieval and minus the verification;
+- fixtures finished before kickoff, unfinished ones past their kickoff, and unfinished ones with a score.
+
+The decision itself does not change: the lines explain a refusal and cannot cause or prevent one. No name, no ID and no score
+is printed. The change covers the rehearsal, so `--preview`, `--commit` and `--ingest --commit` before the prompt, but
+not a later refusal at C3.
+
+**Tests (offline).** Eight refusal cases, each in `--preview` and `--commit` with the exact four lines: another result,
+other goals only, standings ahead, results ahead, updated after retrieval, finished before kickoff, unfinished with a score,
+and the same pair twice. A run with distinctive IDs prints none of them; a passing run prints no coverage line. The leak test
+now covers 26 runs. Eight mutations in a scratch copy were all caught, one of them only after a case was extended.
+
+**Verification (2026-12-15, offline; every `SPORTSTATS_*`, `FootballData__*` and `PG*` variable unset, 0 set).**
+- `dotnet build SportStats.slnx -c Release --no-incremental`: 0 warnings, 0 errors.
+- `dotnet test ... --filter "Category!=PostgreSQLLive&Category!=PostgreSQLCommitProbe"`: IntegrationTests 447 passed,
+  UnitTests 2146 passed, 0 failed, 0 skipped. `ControlledIngestion/` now holds 283 tests.
+- `git diff --check`: clean. `git diff HEAD -- src`: empty.
+- No database connection and no provider request by the Tech Lead. No independent review of this change yet.
+
+## P5-5 runbook, 2026-12-15: dry run (`--preview`), attempt 2
+
+Status: attempt 1 was run and stopped (record above). This version is for attempt 2, which is not run yet and needs its own
+approval. You run it once, in one Windows PowerShell session, from the worktree root
 (`.local/complete-standings`). Nobody else runs anything. `--preview` writes nothing to the database. It makes
 5 provider requests.
 
@@ -2135,18 +2206,19 @@ git log -1 --format=%s
 git rev-parse HEAD~1
 git status --short
 git diff --quiet HEAD~1 -- . ':(exclude)docs'; "code-unchanged=$LASTEXITCODE"
-Test-Path .local\p5-5-dry-run.txt
+Test-Path .local\p5-5-dry-run-2.txt
 dotnet build tools/SportStats.ControlledIngestion/SportStats.ControlledIngestion.csproj -c Release
 ```
 
 Expected, in this order:
-- `docs(recent-form): add P5-5 dry-run runbook and update request budget`. This file cannot contain its own commit hash; the Tech Lead gives you
+- `docs(recent-form): record P5-5 attempt 1 and prepare attempt 2`. This file cannot contain its own commit hash; the Tech Lead gives you
   the full HEAD hash when it is committed, and `git rev-parse HEAD` must print it.
-- `fa5faa2afe7ef10ec391ae02427ac2af33f76a8e` (the commit "feat(ingestion): compare bootstrap and season fixture lists
-  before C1").
+- `f949577029c139dba0e0622c966f2bba4173b849` (the commit "feat(ingestion): print the coverage sub-reason of a
+  refused rehearsal").
 - `git status --short` prints nothing. `.local/` is ignored.
 - `code-unchanged=0`: nothing outside `docs/` differs from that commit.
-- `False`: no earlier capture file exists. `True` means a run was already made, so stop.
+- `False`: attempt 2 has no capture file yet. `True` means it was already run, so stop. The file of attempt 1,
+  `p5-5-dry-run.txt`, stays as it is.
 - `Build succeeded.`, `0 Warning(s)`, `0 Error(s)`. The build comes first so that no build process ever sees a
   credential; section 3 starts the built file directly.
 
@@ -2224,8 +2296,8 @@ try {
     $plain = [System.Net.NetworkCredential]::new('', $secret).Password
     $env:SPORTSTATS_INGEST_CONNECTION_STRING = "Host=127.0.0.1;Port=55432;Database=sportstats_ingest_trial;Username=sportstats_ingest;Pooling=false;Enlist=false;Password='" + ($plain -replace "'", "''") + "'"
     Remove-Variable plain, secret
-    dotnet tools/SportStats.ControlledIngestion/bin/Release/net10.0/SportStats.ControlledIngestion.dll --preview | Tee-Object -FilePath .local/p5-5-dry-run.txt
-    "exit=$LASTEXITCODE" | Tee-Object -FilePath .local/p5-5-dry-run.txt -Append
+    dotnet tools/SportStats.ControlledIngestion/bin/Release/net10.0/SportStats.ControlledIngestion.dll --preview | Tee-Object -FilePath .local/p5-5-dry-run-2.txt
+    "exit=$LASTEXITCODE" | Tee-Object -FilePath .local/p5-5-dry-run-2.txt -Append
 } finally {
     # Runs even after Ctrl+C or an error: no token and no password stay in the session.
     Remove-Item Env:FootballData__ApiToken, Env:SPORTSTATS_INGEST_CONNECTION_STRING -ErrorAction SilentlyContinue
@@ -2241,7 +2313,7 @@ before):
 
 ```powershell
 "leftover=$(@(Get-ChildItem Env: | Where-Object Name -match '^(SPORTSTATS_|FootballData|PG)').Count)"
-Get-Content -Raw .local\p5-5-dry-run.txt | Set-Clipboard
+Get-Content -Raw .local\p5-5-dry-run-2.txt | Set-Clipboard
 ```
 
 Expected: `leftover=0`. Then paste. The tool prints only fixed labels, counts, sizes, times and status codes. If the
@@ -2296,6 +2368,8 @@ How to read it:
   teams or season" counts fixtures with the same ID but another home team, away team or season. Line 19 is 0 or 1 per value:
   the standings' season against the bootstrap, and the competition ID against 2021.
 - The finished count and the split between statuses are not fixed in advance. October had 80 FINISHED and 300 TIMED.
+- Four more lines, all starting with `coverage`, appear after line 26 only when it says
+  `Rejected (coverage_not_eligible)`. Section 5 explains them.
 - A refused run ends with `state: nothing written`, then `would stop: <reasons>`, then `exit=1`. Section 5 of the plan
   words it "committed run would stop"; the tool prints the shorter form.
 
@@ -2349,9 +2423,23 @@ you interrupted the run.
 | `bootstrap_validation_failed` | I1 refused requests 1 to 3: for example a different season in requests 1 to 3 (R6), a missing matchday, a kickoff outside the season, or an unfinished fixture with a score. The number of fixtures is checked later, by the list check |
 | `bootstrap_list_mismatch` | The bootstrap list (requests 1 to 3) and the season list (request 5) differ, or one does not have exactly 380 fixtures and 20 teams, or the standings season or the competition ID differs. The four `bootstrap list check` lines show how many and of which kind, never which. Likely causes: the provider changed its data between the two requests, or returned an incomplete list. Nothing was written |
 | `bootstrap_conflicts` | The plan conflicts with existing rows. Not expected on an empty database; the `conflict` line gives the code |
-| `rehearsal_coverage_not_eligible` | **Three likely causes, and the tool does not say which:** standings that do not match the finished results (a match just ended or is live); a provider `lastUpdated` later than your clock (clock behind); or a fixture FINISHED before its listed kickoff. Run 1.3 again and paste its output too: a large offset points to the clock, a small one to the data |
+| `rehearsal_coverage_not_eligible` | The data does not reconcile. The `coverage` lines say why; see the table below |
 | `rehearsal_malformed_or_unbound_source`, `rehearsal_capture_not_projectable`, `rehearsal_capture_teams_not_20` | The structure differs from what the code expects, for example a missing `group` field (F5) |
 | any other `rehearsal_...` | The captured data contradicts itself, or the tool has a defect. The Tech Lead diagnoses it |
+
+**The `coverage` lines**
+
+| `coverage reasons` | Look at | Meaning |
+| --- | --- | --- |
+| `team_statistics_mismatch` | `coverage standings ...` | The standings differ from the finished results. `standings ahead` above 0, with `unfinished past kickoff` above 0: the match list is behind. `results ahead` above 0: the standings are behind. Both 0 but won, drawn, lost or goals differ: a result was corrected in only one of them. The first two normally pass with time |
+| `observation_time_invalid` | `coverage provider update times ...` | At least one fixture was updated after your clock's retrieval time. A few seconds: a live update, or a small clock error. More: your clock is behind. Run 1.3 again |
+| `finished_fields_conflict` | `coverage fixture times ...` | `finished before kickoff` above 0: the provider's kickoff time is later than the capture. Such fixtures are left out of the results, so `team_statistics_mismatch` appears too as a consequence |
+| `unfinished_fields_conflict` | `coverage fixture times ...` | `unfinished with a score` above 0: the provider was changing a fixture during the capture |
+| `manifest_incomplete` | - | The same home and away pair appears twice. Needs diagnosis |
+| any other | - | Should not be possible here. Needs diagnosis |
+
+Negative seconds are normal: they mean the event was before the reference time. The counts are per team, so one match
+normally shows as 2 teams.
 
 **Unclear.** `unexpected_failure` *after* the request lines does not say which: the database connection was lost, a
 grant is missing, the provider sent malformed text in a season date, or the tool has a defect.
