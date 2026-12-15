@@ -2106,9 +2106,9 @@ both fixed, then re-checked by the same reviewer: **closed, no blocker or major 
 | QA M2 | major | The competition ID in requests 1 to 3 was not checked against 2021. C1 would commit, then stop with `mappings_incomplete_after_bootstrap`, and `--ingest` could not recover | Fixed: competition condition |
 | QA m1 | minor | The season dates of request 5 were compared, but no test proved it | Fixed with M1: two cases |
 | QA D1 | major (docs) | The plan and runbook lacked the new output line | Fixed |
-| QA m2 | minor | On the ingest path nothing compares the capture with the rows already in the database before C2. C3 can then still stop, leaving at most the reusable state row | Open, listed for the user |
+| QA m2 | minor | On the ingest path nothing compares the capture with the rows already in the database before C2. C3 can then still stop, leaving at most the reusable state row | Fixed in "P5-5 tool change 2" |
 | QA m3 | minor | On a scope that is already bootstrapped, `--preview` still applies the list check, although `--ingest --commit` never makes requests 1 to 3. Safe, but stricter; not tested on that path | Open, listed for the user |
-| Security 1, QA n1 | minor | A malformed text escape in a season date makes the check throw. Both reviewers reproduced it: nothing written, nothing leaked, but the reason is the general `unexpected_failure`. No test | Open, listed for the user |
+| Security 1, QA n1 | minor | A malformed text escape in a season date makes the check throw. Both reviewers reproduced it: nothing written, nothing leaked, but the reason is the general `unexpected_failure`. No test | Fixed in "P5-5 tool change 2": it stops with the code of the check |
 | Security 2 | minor | No test would catch fixture or team IDs printed on a *passing* run. The current code cannot print them: the report holds only counts | Open, listed for the user |
 | QA n2 | nit | `absent` also counts fixtures whose whole `score` object is missing | Noted in the runbook |
 | Security nit | nit | The runbook said `unexpected_failure` after the requests is never caused by data | Fixed in the runbook |
@@ -2187,10 +2187,147 @@ now covers 26 runs. Eight mutations in a scratch copy were all caught, one of th
 - `git diff --check`: clean. `git diff HEAD -- src`: empty.
 - No database connection and no provider request by the Tech Lead. No independent review of this change yet.
 
-## P5-5 runbook, 2026-12-15: dry run (`--preview`), attempt 2
+## P5-5 record, attempt 2, 2026-12-15: passed
 
-Status: attempt 1 was run and stopped (record above). This version is for attempt 2, which is not run yet and needs its own
-approval. You run it once, in one Windows PowerShell session, from the worktree root
+The user ran the runbook at HEAD `394e72f`. The Tech Lead read `.local/p5-5-dry-run-2.txt` and connected to nothing.
+
+**Result:** `committed run would pass`, `writes: none (dry run)`, `exit=0`. A dry run approves nothing: P5-6 makes its own
+capture, repeats every check, and needs its own approval.
+
+| Step | Result |
+| --- | --- |
+| 1.1 (user's report) | both expected commits, empty status, `code-unchanged=0`, `False`, build succeeded |
+| 1.2 to 1.4 (user's report) | `True`, `True`; clock offset about -0.46 s, service running and synced; `leftover=0` |
+| Scope | empty, full path |
+| Capture | 5 times status 200; 85 to 615 ms each; span 29.809 s |
+| I1 and list check | 20 teams, 380 matches; all differences 0 |
+| Bootstrap preview | 1, 1, 20, 380, 20 and 402 to create; no conflict |
+| Rehearsal | `Published, reached commit yes` (in memory) |
+
+**Observation (user).** Request 3 showed 149 FINISHED and 231 TIMED. Request 5, less than 30 s later, showed 150 and 230. At
+least one fixture was TIMED in request 3 and FINISHED in request 5. The run passed because nothing compared them.
+
+**Facts from the user (2026-12-16).** The last match before attempt 2 was Hull City v Tottenham on Monday 14 December, 20:00 GMT
+(21:00 local). It ended around 23:00 local, about 24 hours before attempt 1 and 25 hours before attempt 2. No match was played on
+15 December. 150 finished matches are exactly 15 complete rounds. So no match was in play in either run.
+
+| | Attempt 1 (file written 22:50) | Attempt 2 (file written 23:49) |
+| --- | --- | --- |
+| Request 3 (without `season`) | 149 | 149 |
+| Request 5 (with `season=2026`) | 149 | **150** |
+
+**Likely explanation, not proven.**
+- The provider marked Monday's match as finished in request 5 about a day late, between the two runs.
+- Request 3 still returned an older copy after that. This also means that the older copy can occur in a quiet window.
+- In attempt 1 the standings probably counted the match already, while both lists did not (`team_statistics_mismatch`). Attempt 1
+  ran before the sub-reason was printed, so this cannot be confirmed. The record of attempt 1 assumed that evening matches had
+  just ended; that assumption was wrong.
+
+**Consequences.**
+- Equal lists do not prove current lists: in attempt 1 both were behind. The rehearsal (standings against results) caught it.
+- Hours without a match do not prove that the provider has caught up. The number of finished matches does: it must equal the
+  number of matches played.
+
+## P5-5 tool change 2, 2026-12-15: status check and database rows check
+
+Tool only; `src/` is unchanged. Decided by the user on 2026-12-15.
+
+**1. `bootstrap_status_mismatch`.** After I1 the tool also compares status, home goals and away goals of every fixture in
+requests 3 and 5. Any difference stops the run, in `--preview` and, in `--commit`, before the bootstrap preview, the prompt and
+C1. One line with counts is always printed: `bootstrap status check: different status N, different score N; finished bootstrap
+N, season N`. If the lists differ too, both reasons are printed. This replaces one part of
+"P5-5 decisions and tool fix", which said that a different status or kickoff between requests 3 and 5 is not a mismatch: a different
+status now is one, and so is a different score. A different kickoff still is not. Attempt 2 would now stop. The rule covers any status,
+so TIMED against SCHEDULED stops too.
+
+**2. `database_rows_mismatch` (closes QA m2).** When the identities already exist (`--ingest --commit`, or `--preview` on such a
+scope), the tool compares the capture with the rows that C3 will read, before the rehearsal, the prompt and C2:
+- the 380 fixtures by provider ID, none repeated, each with the same home and away team;
+- the 20 teams, and exactly 20 season members;
+- the season dates against the standings, and competition code `PL` with sport `football`.
+
+Status, score and kickoff of the existing rows are not compared. They are create-only and expected to be old (R2), and C3 does
+not use them. This check runs first; if it stops, the list and status checks are not reached. The scope read now also selects the season dates, the competition and sport code and the member count, all from
+tables that `sportstats_ingest` may already read. No grant changes. The new query runs on an empty scope too, where it finds nothing.
+So the next dry run proves its SQL and grants; otherwise its first real run would be just after C1.
+
+**Limits.** `--ingest` makes only requests 4 and 5, so it has no second match list to compare. There, data that is still changing is
+caught only by the rehearsal (standings against results). The quiet window matters for that path too.
+
+**Tests (offline).** Six status and score cases, including 149 against 150 and the reverse; the same 150 in both passes. Eleven
+database cases, each in `--ingest --commit` and `--preview`. One passing `--ingest` with more finished matches than before. One test
+of the complete SQL of the new query. The leak test now covers 31 runs, and the refusal tests compare every output line with the
+known lines, so an added ID or date fails.
+
+**Independent review (2026-12-16, read-only, two agents).** No blocker and no major from either. Both worked in scratch copies, with
+no database and no provider request.
+
+| Source | Severity | Finding | Result |
+| --- | --- | --- | --- |
+| QA m1 | minor | Nothing checked what the new season query returns, and its first real run would be just after C1 | Fixed: the test compares the complete SQL, and the query runs in every scope read, so a dry run exercises it. Reading a real row is still first done after C1 |
+| QA m2, Security S3 | minor | Malformed text in the standings season ended as `unexpected_failure` | Fixed: it stops with the code of the check |
+| Security S1 | minor | No test would catch an ID or a date printed on the new stop paths. The code prints none | Fixed: every output line is compared with the known lines |
+| QA m3, n3; Security S5 | minor, nits | Wrong quote of the earlier rule; README stop table; pointers to closed findings | Fixed |
+| QA n1 | nit | The recovery text of `database_rows_mismatch` was untested | Fixed |
+| Security S2 | nit | A score that is not a whole number counted as no score | Fixed: it counts as different |
+| QA n2 | nit | An absent score and a `null` score count as equal | Kept: both mean no score |
+| QA n4 | nit | The 20-team condition of the database check follows from its other conditions, so no test fails without it | Kept for the printed line |
+| Security S4 | nit | The database rows are read at the start of the run, not again before C2 | Open. C3 reads them again under lock; the rest would be a reusable state row |
+
+Still open from the previous review: QA m3 (`--preview` on a bootstrapped scope is stricter than `--ingest`) and Security 2 (no test
+for IDs printed on a *passing* run). The fixes of this table were checked by the Tech Lead only, not by the reviewers again.
+
+**Verification after the fixes (2026-12-16, offline; every `SPORTSTATS_*`, `FootballData__*` and `PG*` variable unset, 0 set).**
+- `dotnet build SportStats.slnx -c Release --no-incremental`: 0 warnings, 0 errors.
+- `dotnet test ... --filter "Category!=PostgreSQLLive&Category!=PostgreSQLCommitProbe"`: IntegrationTests 447 passed,
+  UnitTests 2170 passed, 0 failed, 0 skipped. `ControlledIngestion/` now holds 307 tests.
+- Mutations in scratch copies: 12 of the two checks and, after the fixes, 6 of the fixed points; all caught.
+- `git diff --check`: clean. `git diff HEAD -- src`: empty. No PostgreSQL test was run.
+
+## Proposal, 2026-12-16: build the bootstrap from request 5 (not implemented)
+
+Asked by the user, who decides after attempt 3. Reason: request 3 can lag behind request 5 even in a quiet window, and then every
+run stops with `bootstrap_status_mismatch`.
+
+**Is it a tool-only change? Yes.** `InitialImportValidator.Normalize` takes the match list as text and does not know which request it
+came from (`InitialImportValidator.cs:13-14`). The runner would pass request 5 instead of request 3. Request 5 already goes through
+the same parsers on the C3 side. Its full I1 result is not proven until a run does it. `src/`, grants and migrations do not change.
+
+**Is request 3 still needed? No.** Nothing else uses it. Two forms:
+
+| | A. Drop request 3 (recommended if the fallback is needed) | B. Keep request 3 for information only |
+| --- | --- | --- |
+| Requests | 4 | 5 |
+| Capture | at least 7 s shorter | unchanged |
+| A lag of request 3 | cannot matter | printed, does not stop |
+| Cost | changes D-P5-6 (5 requests) | one more request for a line that decides nothing |
+
+**What changes**
+- C1 writes fixtures, kickoffs, status and scores from the same answer that C3 uses. The bootstrap rows are then as new as the batch.
+- `bootstrap_status_mismatch` and the fixture part of the list check would compare a list with itself, so they are removed.
+- These checks stay, because they compare different answers or fixed numbers: exactly 380 fixtures and 20 teams, the team list
+  (request 2), the season of requests 1, 2 and 4, competition 2021, and the rehearsal.
+- `--ingest --commit` does not change. It never makes request 3.
+
+**Risks**
+1. **One cross-check is lost.** Today a wrong fixture in one list is found because the other differs. Afterwards a wrong home team,
+   kickoff or fixture ID in request 5 would be written by C1, and C1 rows are create-only. The standings reconciliation finds wrong
+   results only, and only for finished matches. How independent the two answers are is unknown, since they may come from the same data.
+2. **Request 5 can be old too**, as in attempt 1. Then the standings do not match and the rehearsal stops, before C1.
+3. **Requests 1 and 2 have no `season` either**, so they may lag too. They hold the season, the competition and the teams, which rarely
+   change, and the remaining checks cover them.
+4. It changes a reviewed path just before the first committed run. It needs tests, a review and one more dry run.
+
+**Recommendation.** If requests 3 and 5 agree in attempt 3, keep the current design. If they differ again, choose A.
+
+**Decision rule (user, 2026-12-16).** One more dry run (attempt 3) in a quiet window comes before P5-6. If requests 3 and 5 agree, P5-6
+proceeds with the current design. If they differ again, the bootstrap is built from request 5 only (form A), as a separate change with its own
+approval. The three open minor findings stay recorded for later.
+
+## P5-5 runbook, 2026-12-15: dry run (`--preview`), attempt 3
+
+Status: attempts 1 and 2 were run (records above). This version is for attempt 3, which is not run yet and needs its own
+approval. Its purpose is to see whether requests 3 and 5 agree. You run it once, in one Windows PowerShell session, from the worktree root
 (`.local/complete-standings`). Nobody else runs anything. `--preview` writes nothing to the database. It makes
 5 provider requests.
 
@@ -2206,19 +2343,19 @@ git log -1 --format=%s
 git rev-parse HEAD~1
 git status --short
 git diff --quiet HEAD~1 -- . ':(exclude)docs'; "code-unchanged=$LASTEXITCODE"
-Test-Path .local\p5-5-dry-run-2.txt
+Test-Path .local\p5-5-dry-run-3.txt
 dotnet build tools/SportStats.ControlledIngestion/SportStats.ControlledIngestion.csproj -c Release
 ```
 
 Expected, in this order:
-- `docs(recent-form): record P5-5 attempt 1 and prepare attempt 2`. This file cannot contain its own commit hash; the Tech Lead gives you
+- `docs(recent-form): record P5-5 attempt 2 and prepare attempt 3`. This file cannot contain its own commit hash; the Tech Lead gives you
   the full HEAD hash when it is committed, and `git rev-parse HEAD` must print it.
-- `f949577029c139dba0e0622c966f2bba4173b849` (the commit "feat(ingestion): print the coverage sub-reason of a
-  refused rehearsal").
+- `1ecfd3360c30155c1c35bc7abe6cb285a22866ab` (the commit "feat(ingestion): stop on mixed
+  captures and mismatched database rows").
 - `git status --short` prints nothing. `.local/` is ignored.
 - `code-unchanged=0`: nothing outside `docs/` differs from that commit.
-- `False`: attempt 2 has no capture file yet. `True` means it was already run, so stop. The file of attempt 1,
-  `p5-5-dry-run.txt`, stays as it is.
+- `False`: attempt 3 has no capture file yet. `True` means it was already run, so stop. The files of attempts 1 and 2 stay as
+  they are.
 - `Build succeeded.`, `0 Warning(s)`, `0 Error(s)`. The build comes first so that no build process ever sees a
   credential; section 3 starts the built file directly.
 
@@ -2241,8 +2378,7 @@ Expected: three samples, each a time and an offset in seconds, for example `14:0
 between -1 and +1 second (the Tech Lead's limit, not a provider rule). `error:` in place of an offset means the clock is
 not checked, so stop.
 - This asks Microsoft's time server only. It changes nothing.
-- `w32tm /query /status` is not used here. On 2026-12-15 it answered `The service has not been started. (0x80070426)` on
-  this machine, so **Windows may not be keeping the clock in sync**.
+- The Windows Time service was stopped before 2026-12-15 and has been running since then (user). The offset is still checked.
 - If the offset is too large, use Settings > Time & Language > Date & time > "Sync now" if you choose to, then repeat
   this check. That is your own system change; this runbook does not ask for it.
 
@@ -2261,8 +2397,10 @@ variables that Npgsql reads. If a name is printed, close the window, open a new 
   (`api-validation.md:21-23`).
 - Open the official fixture list yourself, `https://www.premierleague.com/matches`, and look at yesterday, today and
   tomorrow. Kickoffs may be shown in UK time or in your local time; check which.
-- Go only if the last match ended at least 3 hours ago and no match starts within the next hour. These margins are the
-  Tech Lead's choice: how quickly the provider updates results and standings is not verified (`api-validation.md:77`).
+- Go only if the last match ended at least 6 hours ago and no match starts within the next 2 hours. This is the quiet window
+  that the user set for P5-6. It replaces 3 hours and 1 hour.
+- **Count the matches played so far this season** and write the number down, for example 150 after 15 complete rounds. The provider was
+  about a day late once, so compare this number with `finished` in lines 11 and 14.
 - The tool also refuses IN_PLAY and PAUSED, but only after the 5 requests are spent.
 
 **1.6 The account is free.** No other program or person uses the football-data.org token during the run, and the last use of
@@ -2296,8 +2434,8 @@ try {
     $plain = [System.Net.NetworkCredential]::new('', $secret).Password
     $env:SPORTSTATS_INGEST_CONNECTION_STRING = "Host=127.0.0.1;Port=55432;Database=sportstats_ingest_trial;Username=sportstats_ingest;Pooling=false;Enlist=false;Password='" + ($plain -replace "'", "''") + "'"
     Remove-Variable plain, secret
-    dotnet tools/SportStats.ControlledIngestion/bin/Release/net10.0/SportStats.ControlledIngestion.dll --preview | Tee-Object -FilePath .local/p5-5-dry-run-2.txt
-    "exit=$LASTEXITCODE" | Tee-Object -FilePath .local/p5-5-dry-run-2.txt -Append
+    dotnet tools/SportStats.ControlledIngestion/bin/Release/net10.0/SportStats.ControlledIngestion.dll --preview | Tee-Object -FilePath .local/p5-5-dry-run-3.txt
+    "exit=$LASTEXITCODE" | Tee-Object -FilePath .local/p5-5-dry-run-3.txt -Append
 } finally {
     # Runs even after Ctrl+C or an error: no token and no password stay in the session.
     Remove-Item Env:FootballData__ApiToken, Env:SPORTSTATS_INGEST_CONNECTION_STRING -ErrorAction SilentlyContinue
@@ -2313,7 +2451,7 @@ before):
 
 ```powershell
 "leftover=$(@(Get-ChildItem Env: | Where-Object Name -match '^(SPORTSTATS_|FootballData|PG)').Count)"
-Get-Content -Raw .local\p5-5-dry-run-2.txt | Set-Clipboard
+Get-Content -Raw .local\p5-5-dry-run-3.txt | Set-Clipboard
 ```
 
 Expected: `leftover=0`. Then paste. The tool prints only fixed labels, counts, sizes, times and status codes. If the
@@ -2344,6 +2482,7 @@ console showed an error that is not in the file, describe it as well.
 | 17 | `bootstrap list check teams in fixtures: bootstrap 20, season 20 (expected 20), missing 0, extra 0` | exact |
 | 18 | `bootstrap list check team list: bootstrap 20, season 20 (expected 20), missing 0, extra 0` | exact |
 | 19 | `bootstrap list check season and competition: different standings season 0, different competition 0` | exact |
+| 19a | `bootstrap status check: different status 0, different score 0; finished bootstrap <n>, season <n>` | both differences 0, both finished counts equal. **This is the answer attempt 3 is for** |
 | 20 | `bootstrap preview Competitions: created 1, existing 0, rejected 0, conflicted 0` | exact |
 | 21 | `bootstrap preview Seasons: created 1, ...` | the other three are 0 |
 | 22 | `bootstrap preview Teams: created 20, ...` | same |
@@ -2367,7 +2506,8 @@ How to read it:
 - **List check** (lines 16 to 19). "missing" means in the season list only, "extra" means in the bootstrap only. "different
   teams or season" counts fixtures with the same ID but another home team, away team or season. Line 19 is 0 or 1 per value:
   the standings' season against the bootstrap, and the competition ID against 2021.
-- The finished count and the split between statuses are not fixed in advance. October had 80 FINISHED and 300 TIMED.
+- The finished count should equal your count from 1.5. If it is lower in both lists and the run passes anyway, tell the Tech Lead: the
+  data agrees with itself but is not current.
 - Four more lines, all starting with `coverage`, appear after line 26 only when it says
   `Rejected (coverage_not_eligible)`. Section 5 explains them.
 - A refused run ends with `state: nothing written`, then `would stop: <reasons>`, then `exit=1`. Section 5 of the plan
@@ -2384,6 +2524,8 @@ unproven until P5-6. P5-6 makes a new capture, so a status that changes in betwe
 Stop, do not rerun and paste the file on any of these: a 401, 403, 429 or other non-200 status, a timeout, any `would stop`
 line, any line not in section 4, any count that differs from section 4, a missing line, or an `exit` other than 0. A new run is a new window, needs a new
 approval (D-P5-7) and starts at least 2 minutes later.
+
+In every case, also paste your count of played matches from 1.5.
 
 Quick test: **with no `request` line in the file, no request got as far as a result and the problem is the setup**, unless
 you interrupted the run.
@@ -2422,6 +2564,7 @@ you interrupted the run.
 | `matches_payload_malformed` | The matches answer has an unexpected structure |
 | `bootstrap_validation_failed` | I1 refused requests 1 to 3: for example a different season in requests 1 to 3 (R6), a missing matchday, a kickoff outside the season, or an unfinished fixture with a score. The number of fixtures is checked later, by the list check |
 | `bootstrap_list_mismatch` | The bootstrap list (requests 1 to 3) and the season list (request 5) differ, or one does not have exactly 380 fixtures and 20 teams, or the standings season or the competition ID differs. The four `bootstrap list check` lines show how many and of which kind, never which. Likely causes: the provider changed its data between the two requests, or returned an incomplete list. Nothing was written |
+| `bootstrap_status_mismatch` | Requests 3 and 5 show another status or score for at least one fixture. The `bootstrap status check` line shows how many. Probably request 3 is an older copy. Nothing was written. Do not rerun: this is the result that decides on the fallback (proposal above) |
 | `bootstrap_conflicts` | The plan conflicts with existing rows. Not expected on an empty database; the `conflict` line gives the code |
 | `rehearsal_coverage_not_eligible` | The data does not reconcile. The `coverage` lines say why; see the table below |
 | `rehearsal_malformed_or_unbound_source`, `rehearsal_capture_not_projectable`, `rehearsal_capture_teams_not_20` | The structure differs from what the code expects, for example a missing `group` field (F5) |
@@ -2442,7 +2585,7 @@ Negative seconds are normal: they mean the event was before the reference time. 
 normally shows as 2 teams.
 
 **Unclear.** `unexpected_failure` *after* the request lines does not say which: the database connection was lost, a
-grant is missing, the provider sent malformed text in a season date, or the tool has a defect.
+grant is missing, or the tool has a defect.
 
 **Ctrl+C** is safe here: there is nothing to undo. The file may lack its last lines, because PowerShell stops too.
 Requests already sent still count.
