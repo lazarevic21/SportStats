@@ -2642,6 +2642,8 @@ The provider documents **10 requests per minute** for registered clients on the 
 
 ### 7. Prompt rehearsal: option D chosen (user, 2026-12-15)
 
+*Update 2026-12-16: built. See "P5-6 preparation, 2026-12-16" below, which replaces the plan for D here.*
+
 The 120 s timeout, Ctrl+C and the discarding of pasted input are tested only on simulated consoles. The options were: A, no
 rehearsal; B, one real `--commit` run refused at the prompt (5 requests, database reads); C, B plus a wrong-phrase run (10
 requests); D, an offline rehearsal. **D is chosen. B stays an option for later.** Nothing in sections 1 to 6 depends on it.
@@ -2670,6 +2672,104 @@ requests); D, an offline rehearsal. **D is chosen. B stays an option for later.*
     or copy it, and a copy proves less.
 - It is run both with and without `| Tee-Object`, because the real runs use it.
 
+## P5-6 preparation, 2026-12-16: offline prompt rehearsal (option D)
+
+Status: harness built and checked by the Tech Lead. **The user's run is not done yet.** P5-6 does not start before it has passed and
+its result is recorded here.
+
+**Does the prompt end with a newline? Yes.** `ControlledIngestionRunner.ConfirmAsync` prints it with `report.Line`, which is
+`WriteLine`. So it passes through `| Tee-Object` at once, and no tool fix is needed. A test now keeps it that way.
+
+**The harness** is `PromptRehearsal.cs` in `tests/SportStats.UnitTests/ControlledIngestion/`. No file in `src/` or `tools/` changed.
+- Real: the runner in `--commit` mode, `SystemConsole`, the clock, the 7 s spacing and the 120 s limit.
+- Fake: the provider answers and the database, both in memory. It reads no environment variable, sends no request and opens no
+  connection. So even the exact phrase writes nothing.
+- The synthetic season has 150 finished matches, so the manifest shows the same counts as P5-6.
+- It is started through the unit test assembly itself (`GenerateProgramFile` is `false`, with its own `Main`). This replaces the separate
+  launcher of the option D plan. `dotnet test` does not use it.
+- The Ctrl+C handler is a copy of the two statements in the tool's `Program.cs`. A test fails if the two differ.
+
+**Check in real consoles (Tech Lead).** The five cases below were run in hidden PowerShell windows, through `| Tee-Object`, with keys sent to
+the console. The prompt was visible before any answer in every case. The expected output below is what was observed. This does not replace the user's run.
+
+**Finding: Ctrl+C through the pipe.** PowerShell cuts the pipe at once. The tool's `cancelled...` and `state:` lines and the `exit=` line do
+**not** appear, on the screen or in the file. The `finally` part still runs and no process is left over. The P5-6 runbook said
+otherwise and is corrected.
+
+**Verification (2026-12-16, offline; every `SPORTSTATS_*`, `FootballData__*` and `PG*` variable unset, 0 set).**
+- `dotnet build SportStats.slnx -c Release --no-incremental`: 0 warnings, 0 errors.
+- `dotnet test ... --filter "Category!=PostgreSQLLive&Category!=PostgreSQLCommitProbe"`: UnitTests 2181 passed (11 new), IntegrationTests 447
+  passed. In the first run 2 `ApiStartupTests` failed; they passed in the next 6 runs of the same build. This is taken to be KI-1.
+- `git diff --check`: clean. `src/` and `tools/`: unchanged. No independent review.
+
+### Runbook for the user
+
+No credentials, no provider, no database. About 6 minutes. Use the same kind of normal PowerShell window as for P5-6, from the
+worktree root.
+
+**Type the phrase only after you have seen the `REHEARSAL:` line in this run.** Without it, stop.
+
+**1. Check and build.**
+
+```powershell
+git rev-parse HEAD
+git status --short
+"leftover=$(@(Get-ChildItem Env: | Where-Object Name -match '^(SPORTSTATS_|FootballData|PG)').Count)"
+dotnet build tests/SportStats.UnitTests/SportStats.UnitTests.csproj -c Release
+```
+
+Expected: the hash from the Tech Lead, nothing, `leftover=0`, and `Build succeeded.` with 0 warnings and 0 errors.
+
+**2. Run the five cases**, one after the other. For each case, first paste its line from the table, then the run block.
+
+| Case | First paste this | What you do |
+| --- | --- | --- |
+| a. Exact phrase | `$case = 'a-exact'` | at the prompt, type `COMMIT PL 2026 TRIAL` and press Enter |
+| b. Wrong phrase | `$case = 'b-wrong'` | at the prompt, type `commit pl 2026 trial` and press Enter |
+| c. No answer | `$case = 'c-timeout'` | nothing, for 120 seconds |
+| d. Ctrl+C | `$case = 'd-ctrlc'` | at the prompt, press Ctrl+C |
+| e. Pasted early | `$case = 'e-early'` | copy `COMMIT PL 2026 TRIAL` first. After the `path:` line, paste it once. When the prompt appears, press **only Enter** |
+
+The run block:
+
+```powershell
+$rehearsalFile = ".local/p5-6-prompt-rehearsal-$case.txt"
+try {
+    dotnet tests/SportStats.UnitTests/bin/Release/net10.0/SportStats.UnitTests.dll prompt-rehearsal | Tee-Object -FilePath $rehearsalFile
+    "exit=$LASTEXITCODE" | Tee-Object -FilePath $rehearsalFile -Append
+} finally { 'finally ran' }
+```
+
+**3. Expected output.** Every case starts with the line below. Then come rows 1 to 28 of section 4 of the P5-6 runbook, with about 28 seconds of silence
+after the `path:` line:
+
+```text
+REHEARSAL: synthetic data in memory; no provider request, no database, nothing can be written
+```
+
+The prompt `Type COMMIT PL 2026 TRIAL to confirm this invocation's writes:` must be **visible before you answer**. After it:
+
+| Case | Lines after the prompt |
+| --- | --- |
+| a | `REHEARSAL: fake write apply-bootstrap (in memory only)`, rows 29 to 36 of the P5-6 runbook, `REHEARSAL: fake write insert-state (in memory only)`, rows 37 to 39, `REHEARSAL: fake write execute (in memory only)`, rows 40 to 42, `REHEARSAL: would commit; fake writes apply-bootstrap, insert-state, execute`, `exit=0` |
+| b | `Commit not confirmed. No writes performed.`, `REHEARSAL: ended without any fake write`, `exit=2` |
+| c | after 120 seconds: `Commit not confirmed: no answer within the time limit. No writes performed.`, `REHEARSAL: ended without any fake write`, `exit=2` |
+| d | nothing more from the tool and **no `exit=` line**. The file ends with the prompt line |
+| e | the same as b. This proves that the pasted text was discarded: otherwise your Enter would have confirmed the phrase |
+
+Each case ends with `finally ran` on the screen (not in the file), and the `PS>` prompt works again. In case a, `Published` and `committed` describe
+the in-memory fakes; nothing is stored.
+
+**4. Stop rule.** Stop and report if the prompt does not appear, if a `fake write` line appears in any case other than a, or if any line differs. Then
+P5-6 does not start.
+
+**5. Report.** Tell the Tech Lead for each case whether the prompt was visible before you answered, and that the five files are ready. The Tech Lead
+reads them, records the result here, and gives you the final HEAD hash for P5-6 step 1.1.
+
+### Result
+
+Not run yet.
+
 ## P5-6 runbook, 2026-12-16: the committed run (`--commit`)
 
 Status: written, **not approved and not run**. It writes real data to `sportstats_ingest_trial`, in three separate commits:
@@ -2691,6 +2791,8 @@ it. Paste what you see, with your user name and home path replaced by `<home>`. 
 
 ### 1. Preconditions (no credentials yet)
 
+**1.0 The prompt rehearsal has passed** and its result is recorded in the section above.
+
 **1.1 Code and build.**
 
 ```powershell
@@ -2698,17 +2800,18 @@ git rev-parse HEAD
 git log -1 --format=%s
 git rev-parse HEAD~1
 git status --short
-git diff --quiet 1ecfd3360c30155c1c35bc7abe6cb285a22866ab -- . ':(exclude)docs'; "code-unchanged=$LASTEXITCODE"
+git diff --quiet 1ecfd3360c30155c1c35bc7abe6cb285a22866ab -- . ':(exclude)docs' ':(exclude)tests'; "code-unchanged=$LASTEXITCODE"
 Test-Path .local\p5-6-commit-run.txt
 dotnet build tools/SportStats.ControlledIngestion/SportStats.ControlledIngestion.csproj -c Release
 ```
 
 Expected, in this order:
 - The full HEAD hash that the Tech Lead gives you after the commit. This file cannot contain its own commit hash.
-- `docs(recent-form): record P5-5 attempt 3 and add P5-6 runbook`.
-- `cb88dbcd45b330a9c19aa60c91605367030d8e92`.
+- The subject and the parent hash of that commit. **Both are filled in here when the rehearsal result is recorded.** Until then, this step
+  cannot pass.
 - `git status --short` prints nothing.
-- `code-unchanged=0`: the code is exactly the code that passed attempt 3 (`1ecfd33`).
+- `code-unchanged=0`: `src/`, `tools/` and the build files are exactly those that passed attempt 3 (`1ecfd33`). Only `docs/` and `tests/` may
+  differ, because the rehearsal harness was added to the tests.
 - `False`: the committed run has no capture file yet. `True` means it was already started, so stop.
 - `Build succeeded.`, `0 Warning(s)`, `0 Error(s)`.
 
@@ -2934,13 +3037,13 @@ and paste it.
 
 | Stop point | What you see at the end | Database | The one allowed command |
 | --- | --- | --- | --- |
-| **A. Before C1** | `stop: <reason>`, `state: nothing written`, `exit=1`; or `Commit not confirmed...` and `exit=2`; or `cancelled; no success is claimed`, `state: nothing written` and `exit=130` | unchanged and empty (exception: `scope_not_empty_use_ingest`, below) | **none** |
+| **A. Before C1** | `stop: <reason>`, `state: nothing written`, `exit=1`; or `Commit not confirmed...` and `exit=2`; or Ctrl+C before you typed the phrase: the output just ends, without `exit=` | unchanged and empty (exception: `scope_not_empty_use_ingest`, below) | **none** |
 | **B. Lost C1 response** | `C1 bootstrap: outcome unknown`, `state: unknown after C1 (bootstrap)`, `exit=3` | either still empty or the complete bootstrap. C1 is one transaction, so a part of it is not expected | **`--lookup bootstrap`** (6.1) |
-| **C. After C1, before C2** | `C1 bootstrap: committed`, then `stop: <reason>` (or `cancelled...`), `state: bootstrap committed (identities, no state row)`, `exit=1` or `130` | the bootstrap; no state row, no batch | **`--ingest --commit`** (6.3), after its own approval |
+| **C. After C1, before C2** | `C1 bootstrap: committed`, then `stop: <reason>`, `state: bootstrap committed (identities, no state row)`, `exit=1` | the bootstrap; no state row, no batch | **`--ingest --commit`** (6.3), after its own approval |
 | **D. C2 response lost** | `C2 state row: outcome unknown`, `state: identities committed; state row unknown after C2`, `exit=3` | the bootstrap, with or without the state row; no batch | **`--ingest --commit`** (6.3), after its own approval. It reads the row first and reuses it |
 | **E. After C2, C3 refused** | `C2 state row: inserted (generation 0)`, then `stop: <reason>`, `state: identities and state row at generation 0 (no batch)`, `exit=1` | the bootstrap and the state row; C3 was rolled back or never started | **`--ingest --commit`** (6.3), after its own approval and after the Tech Lead has explained the reason |
 | **F. Lost C3 response** | `C3 combined session: CommitUnknown (authoritative_batch_lookup_required)` or `CleanupUnknown (...)`, an `in-process read-only lookup...` line, `state: unknown after C3 (combined session)`, `exit=3` | the bootstrap and the state row, either at generation 0 without a batch or at generation 1 with the complete batch | **`--lookup batch`** with the printed handles (6.2) |
-| **G. No `exit=` line** | the window closed, the PC stopped or Ctrl+C was used | unknown if you had typed the phrase; otherwise unchanged | **`--lookup bootstrap`** (6.1), then the G rules below |
+| **G. No `exit=` line** | the window closed, the PC stopped or Ctrl+C was used. Ctrl+C prints no `cancelled` line through the pipe (seen in the rehearsal) | unknown if you had typed the phrase; otherwise unchanged | **`--lookup bootstrap`** (6.1), then the G rules below |
 
 **A, details.**
 - Before the prompt, the reasons are those of the P5-5 runbook, section 5. `would stop:` there is `stop:` here.
@@ -3079,8 +3182,7 @@ Runs that use the provider are at least 2 minutes apart, from the end of one to 
 
 ### 9. Known limits
 
-- **The prompt has never been used in a real terminal.** Option D (P5-5 runbook, section 7) is not started. Wrong input, a timeout and redirected input are
-  tested on simulated consoles only, and all of them write nothing.
+- **The prompt is proven on fakes only.** The rehearsal uses the real console code, but not the real `Program.cs`, database or provider.
 - **A real lost response has never happened here.** P5-3 simulated one after a real commit, on the probe database. The recovery of C1 and C2 is tested offline only.
 - **The tool's texts are fixed**, so three of them mislead and are corrected above: the recovery line of `mappings_incomplete_after_bootstrap`, the `state: nothing
   written` line of a failed lookup, and "resume only with" after a published run. No code is changed for this now.
