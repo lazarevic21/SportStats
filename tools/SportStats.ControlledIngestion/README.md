@@ -10,8 +10,8 @@ with its own approval.
 | Mode | Provider GETs | Database | Writes |
 | --- | --- | --- | --- |
 | `--preview` (default) | 5 | `sportstats_ingest`, read-only | none |
-| `--commit` | 5 | `sportstats_ingest` | C1 bootstrap, C2 state row, C3 combined session, after `COMMIT PL 2026 TRIAL` |
-| `--ingest --commit` | 2 (standings, season matches) | `sportstats_ingest` | C2 if missing, C3, after `COMMIT PL 2026 TRIAL INGEST` |
+| `--commit` | 5 | `sportstats_ingest` | C1 bootstrap, C2 state row, C3 combined session, after `COMMIT PL 2026 TRIAL <code>` |
+| `--ingest --commit` | 2 (standings, season matches) | `sportstats_ingest` | C2 if missing, C3, after `COMMIT PL 2026 TRIAL INGEST <code>` |
 | `--lookup bootstrap` | 0 | `sportstats_trial_reader`, read-only | none |
 | `--lookup batch --state <guid> --key <key> --fingerprint <hex>` | 0 | `sportstats_trial_reader`, read-only | none |
 
@@ -31,7 +31,8 @@ counts or seconds that show which data caused them. They decide nothing and neve
 
 Every run needs its own approval, and runs are at least 2 minutes apart (plan, "P5-5 decisions and tool fix").
 
-Redirected input is refused at the prompt. No answer within 120 s writes nothing.
+The phrase ends with a code: four random digits, new for every prompt and shown only there. So text pasted before the prompt was read
+can never confirm. Redirected input is refused at the prompt. No answer within 120 s writes nothing.
 
 The first write (C1, or C2 in `--ingest` mode) starts only if the first provider request was sent at most 10 minutes
 before. After C1 the tool never stops on capture age, so a committed bootstrap is not stranded by it. `--ingest` checks

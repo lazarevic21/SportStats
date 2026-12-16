@@ -6,13 +6,14 @@ namespace SportStats.UnitTests.ControlledIngestion;
 
 public sealed class PromptRehearsalTests
 {
-    private const string PromptLine = "Type COMMIT PL 2026 TRIAL to confirm this invocation's writes:";
+    private const string PromptLine = "Type COMMIT PL 2026 TRIAL 4821 to confirm this invocation's writes:";
+    private const string Answer = "COMMIT PL 2026 TRIAL 4821";
     private const string NoWrite = "REHEARSAL: ended without any fake write";
 
     private static async Task<(int Exit, string[] Lines)> RunAsync(FakeConsole console, TimeSpan? timeout = null, CancellationToken token = default)
     {
         var clock = new FakeClock(SyntheticCaptures.Start);
-        var exit = await PromptRehearsal.RunAsync(console, clock, clock.Delay, timeout ?? TimeSpan.FromSeconds(120), token);
+        var exit = await PromptRehearsal.RunAsync(console, clock, clock.Delay, timeout ?? TimeSpan.FromSeconds(120), () => "4821", token);
         return (exit, console.Output.TrimEnd().Split(Environment.NewLine));
     }
 
@@ -25,7 +26,7 @@ public sealed class PromptRehearsalTests
     [Fact]
     public async Task TheExactPhraseReachesTheFakeCommitInOrder()
     {
-        var (exit, lines) = await RunAsync(new FakeConsole(ControlledIngestionRunner.CommitPhrase));
+        var (exit, lines) = await RunAsync(new FakeConsole(Answer));
         Assert.Equal(ExitCodes.Success, exit);
         Assert.Equal(PromptRehearsal.Header, lines[0]);
         Assert.Equal(["REHEARSAL: fake write apply-bootstrap (in memory only)", "REHEARSAL: fake write insert-state (in memory only)",
@@ -50,8 +51,10 @@ public sealed class PromptRehearsalTests
     }
 
     [Theory]
-    [InlineData("commit pl 2026 trial")]
-    [InlineData("COMMIT PL 2026 TRIAL INGEST")]
+    [InlineData("commit pl 2026 trial 4821")]
+    [InlineData("COMMIT PL 2026 TRIAL INGEST 4821")]
+    // What the failed case e delivered: pasted before the prompt was visible, received after the discard.
+    [InlineData("COMMIT PL 2026 TRIAL")]
     [InlineData("")]
     public async Task AnotherPhraseIsRefused(string answer)
     {
@@ -66,7 +69,7 @@ public sealed class PromptRehearsalTests
     [InlineData(true)]
     public async Task NoAnswerTimesOutAlsoWhenThePhraseWasPastedEarly(bool pastedEarly)
     {
-        var console = new FakeConsole { NeverAnswers = true, TypedAhead = pastedEarly ? ControlledIngestionRunner.CommitPhrase : null };
+        var console = new FakeConsole { NeverAnswers = true, TypedAhead = pastedEarly ? Answer : null };
         var (exit, lines) = await RunAsync(console, TimeSpan.FromMilliseconds(50));
         Assert.Null(console.TypedAhead);
         Assert.Equal(ExitCodes.NotConfirmed, exit);
@@ -93,6 +96,38 @@ public sealed class PromptRehearsalTests
         console.OnRead = () => atRead = console.Output;
         await RunAsync(console);
         Assert.EndsWith(PromptLine + Environment.NewLine, atRead);
+    }
+
+    [Fact]
+    public void TheCodeIsFourDigitsAndChanges()
+    {
+        var codes = Enumerable.Range(0, 200).Select(_ => ControlledIngestionRunner.NewConfirmationCode()).ToArray();
+        Assert.All(codes, x => Assert.Matches("^[1-9][0-9]{3}$", x));
+        Assert.True(codes.Distinct().Count() > 100);
+    }
+
+    /// <summary>The code is made for each prompt, not once per process.</summary>
+    [Fact]
+    public async Task EveryPromptAsksForANewCode()
+    {
+        var made = 0;
+        foreach (var expected in new[] { "1001", "1002" })
+        {
+            var console = new FakeConsole("COMMIT PL 2026 TRIAL 1001");
+            var clock = new FakeClock(SyntheticCaptures.Start);
+            var exit = await PromptRehearsal.RunAsync(console, clock, clock.Delay, TimeSpan.FromSeconds(120), () => (1001 + made++).ToString(), default);
+            Assert.Contains($"Type COMMIT PL 2026 TRIAL {expected} to confirm", console.Output);
+            Assert.Equal(expected == "1001" ? ExitCodes.Success : ExitCodes.NotConfirmed, exit);
+        }
+        Assert.Equal(2, made);
+    }
+
+    [Fact]
+    public void TheToolUsesTheRandomCode()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "SportStats.slnx"))) root = root.Parent;
+        Assert.Contains("ControlledIngestionRunner.NewConfirmationCode)", File.ReadAllText(Path.Combine(root!.FullName, "tools/SportStats.ControlledIngestion/Program.cs")));
     }
 
     [Fact]

@@ -19,7 +19,7 @@ internal static class PromptRehearsal
         .Select(x => new InitialImportCount(x.Entity, x.Created, 0, 0, 0)).ToArray();
 
     internal static async Task<int> RunAsync(IOperatorConsole console, IClock clock, Func<TimeSpan, CancellationToken, Task> delay,
-        TimeSpan promptTimeout, CancellationToken token)
+        TimeSpan promptTimeout, Func<string> newConfirmationCode, CancellationToken token)
     {
         console.Out.WriteLine(Header);
         var trial = new FakeTrialDatabase { PreviewResult = new(false, Counts(), []), ApplyResult = new(true, Counts(), []) };
@@ -32,7 +32,7 @@ internal static class PromptRehearsal
         var normalizer = new FootballDataNormalizer();
         var runner = new ControlledIngestionRunner(() => trial, () => throw new InvalidOperationException("No lookup in the rehearsal."),
             () => new ProviderCapture(client, client, client, clock, delay), new InitialImportValidator(normalizer, normalizer),
-            clock, console, promptTimeout);
+            clock, console, promptTimeout, newConfirmationCode);
         var exit = await runner.RunAsync(new(ControlledIngestionMode.Commit), token);
         var writes = trial.Writes.ToArray();
         console.Out.WriteLine(writes.Length == 0 ? "REHEARSAL: ended without any fake write"
@@ -51,7 +51,8 @@ internal static class PromptRehearsal
         // The next two statements are the tool's own (Program.cs); a test keeps them identical.
         using var cancellation = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; cancellation.Cancel(); };
-        // Real clock, real 7 s spacing and the real 120 s limit, as in --commit.
-        return await RunAsync(new SystemConsole(), new SystemClock(), Task.Delay, ControlledIngestionRunner.DefaultPromptTimeout, cancellation.Token);
+        // Real clock, real 7 s spacing, the real 120 s limit and a real random code, as in --commit.
+        return await RunAsync(new SystemConsole(), new SystemClock(), Task.Delay, ControlledIngestionRunner.DefaultPromptTimeout,
+            ControlledIngestionRunner.NewConfirmationCode, cancellation.Token);
     }
 }

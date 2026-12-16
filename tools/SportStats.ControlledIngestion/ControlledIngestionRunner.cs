@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Security.Cryptography;
 using SportStats.Application.Football.IdentityResolution;
 using SportStats.Application.Football.Ingestion;
 using SportStats.Application.Football.InitialImport;
@@ -21,10 +23,13 @@ internal static class ExitCodes
 /// confirmed state and the one allowed recovery. No retry anywhere.</summary>
 internal sealed class ControlledIngestionRunner(Func<ITrialDatabase> trialFactory, Func<IReaderDatabase> readerFactory,
     Func<ProviderCapture> captureFactory, InitialImportValidator validator, IClock clock, IOperatorConsole console,
-    TimeSpan promptTimeout)
+    TimeSpan promptTimeout, Func<string> newConfirmationCode)
 {
     internal const string CommitPhrase = "COMMIT PL 2026 TRIAL";
     internal const string IngestPhrase = "COMMIT PL 2026 TRIAL INGEST";
+    /// <summary>Four random digits, new for every prompt and shown only there. An answer that ends with them was given after the
+    /// prompt was read, so text pasted earlier, or into a frozen window, can never confirm.</summary>
+    internal static string NewConfirmationCode() => RandomNumberGenerator.GetInt32(1000, 10000).ToString(CultureInfo.InvariantCulture);
     internal const string PassLine = "committed run would pass";
     internal static readonly TimeSpan DefaultPromptTimeout = TimeSpan.FromSeconds(120);
 
@@ -358,7 +363,9 @@ internal sealed class ControlledIngestionRunner(Func<ITrialDatabase> trialFactor
             return false;
         }
         console.DiscardPendingInput();
-        report.Line($"Type {phrase} to confirm this invocation's writes:");
+        // Discarding is not enough: a frozen console window can deliver a paste after it, before the prompt is visible.
+        var expected = $"{phrase} {newConfirmationCode()}";
+        report.Line($"Type {expected} to confirm this invocation's writes:");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         var asked = clock.UtcNow;
         var read = console.ReadLineAsync(timeout.Token);
@@ -371,7 +378,7 @@ internal sealed class ControlledIngestionRunner(Func<ITrialDatabase> trialFactor
             report.Line("Commit not confirmed: no answer within the time limit. No writes performed.");
             return false;
         }
-        if (!string.Equals(await read, phrase, StringComparison.Ordinal))
+        if (!string.Equals(await read, expected, StringComparison.Ordinal))
         {
             report.Line("Commit not confirmed. No writes performed.");
             return false;

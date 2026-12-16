@@ -11,6 +11,10 @@ namespace SportStats.UnitTests.ControlledIngestion;
 /// <summary>Offline: fake HTTP transport, fake databases, fake clock and console. No provider, no database.</summary>
 public sealed class ControlledIngestionRunnerTests
 {
+    private const string Code = "4821";
+    private const string CommitAnswer = ControlledIngestionRunner.CommitPhrase + " " + Code;
+    private const string IngestAnswer = ControlledIngestionRunner.IngestPhrase + " " + Code;
+
     private sealed class Harness
     {
         internal SyntheticCaptures Captures { get; init; } = new();
@@ -31,7 +35,7 @@ public sealed class ControlledIngestionRunnerTests
             var normalizer = new FootballDataNormalizer();
             var runner = new ControlledIngestionRunner(() => Trial, () => Reader,
                 () => new ProviderCapture(client, client, client, Clock, Clock.Delay),
-                new InitialImportValidator(normalizer, normalizer), Clock, Console, PromptTimeout);
+                new InitialImportValidator(normalizer, normalizer), Clock, Console, PromptTimeout, () => Code);
             return await runner.RunAsync(options, CancellationToken.None);
         }
     }
@@ -156,11 +160,15 @@ public sealed class ControlledIngestionRunnerTests
 
     public static TheoryData<string?, bool, bool> RefusedConfirmations => new()
     {
-        { "commit pl 2026 trial", false, false },
+        { "commit pl 2026 trial " + Code, false, false },
+        { ControlledIngestionRunner.CommitPhrase, false, false },
+        { ControlledIngestionRunner.CommitPhrase + " 4822", false, false },
+        { ControlledIngestionRunner.CommitPhrase + Code, false, false },
+        { Code, false, false },
         { "", false, false },
         { null, false, false },
-        { "COMMIT PL 2026 TRIAL INGEST", false, false },
-        { ControlledIngestionRunner.CommitPhrase, true, false },
+        { IngestAnswer, false, false },
+        { CommitAnswer, true, false },
         { null, false, true }
     };
 
@@ -188,12 +196,14 @@ public sealed class ControlledIngestionRunnerTests
 
     public static TheoryData<string?, bool, bool> RefusedIngestConfirmations => new()
     {
-        { "commit pl 2026 trial ingest", false, false },
+        { "commit pl 2026 trial ingest " + Code, false, false },
+        { ControlledIngestionRunner.IngestPhrase, false, false },
+        { ControlledIngestionRunner.IngestPhrase + " 4822", false, false },
         { "", false, false },
         { null, false, false },
-        { ControlledIngestionRunner.CommitPhrase, false, false },
-        { ControlledIngestionRunner.IngestPhrase + " ", false, false },
-        { ControlledIngestionRunner.IngestPhrase, true, false },
+        { CommitAnswer, false, false },
+        { IngestAnswer + " ", false, false },
+        { IngestAnswer, true, false },
         { null, false, true }
     };
 
@@ -208,7 +218,7 @@ public sealed class ControlledIngestionRunnerTests
     private static Harness Confirming(bool ingest, TimeSpan? promptTimeout = null) => new()
     {
         Trial = ingest ? Bootstrapped() : EmptyThenBootstrapped(),
-        Console = new FakeConsole(ingest ? ControlledIngestionRunner.IngestPhrase : ControlledIngestionRunner.CommitPhrase),
+        Console = new FakeConsole(ingest ? IngestAnswer : CommitAnswer),
         PromptTimeout = promptTimeout ?? TimeSpan.FromSeconds(120)
     };
 
@@ -233,7 +243,7 @@ public sealed class ControlledIngestionRunnerTests
         var harness = new Harness
         {
             Trial = ingest ? Bootstrapped() : EmptyThenBootstrapped(),
-            Console = new FakeConsole { TypedAhead = ingest ? ControlledIngestionRunner.IngestPhrase : ControlledIngestionRunner.CommitPhrase }
+            Console = new FakeConsole { TypedAhead = ingest ? IngestAnswer : CommitAnswer }
         };
         Assert.Equal(ExitCodes.NotConfirmed, await harness.RunAsync(ingest ? IngestArgs : CommitArgs));
         Assert.Equal(1, harness.Console.Reads);
@@ -323,7 +333,7 @@ public sealed class ControlledIngestionRunnerTests
         var harness = new Harness
         {
             Trial = EmptyThenBootstrapped(), Captures = new SyntheticCaptures().With(1, f => f with { HomeGoals = 1, AwayGoals = 0 }),
-            Console = new FakeConsole(ControlledIngestionRunner.CommitPhrase)
+            Console = new FakeConsole(CommitAnswer)
         };
         Assert.Equal(ExitCodes.Stopped, await harness.RunAsync(mode));
         Assert.Contains(prefix + "bootstrap_validation_failed", harness.Console.Output);
@@ -342,7 +352,7 @@ public sealed class ControlledIngestionRunnerTests
             PreviewResult = new InitialImportResult(false, [new("Matches", 0, 379, 0, 1)],
                 [new(SportStats.Application.Football.IdentityResolution.IdentityResolutionFailureCode.RelationshipConflict, "Matches[3].Metadata", "x")])
         };
-        var harness = new Harness { Trial = trial.Scopes(ScopeSnapshot.Nothing), Console = new FakeConsole(ControlledIngestionRunner.CommitPhrase) };
+        var harness = new Harness { Trial = trial.Scopes(ScopeSnapshot.Nothing), Console = new FakeConsole(CommitAnswer) };
         Assert.Equal(ExitCodes.Stopped, await harness.RunAsync(mode));
         Assert.Contains(prefix + "bootstrap_conflicts", harness.Console.Output);
         Assert.Contains("bootstrap preview conflict RelationshipConflict: 1", harness.Console.Output);
@@ -359,7 +369,7 @@ public sealed class ControlledIngestionRunnerTests
     private static Harness WithBootstrap(SyntheticCaptures bootstrap, SyntheticCaptures? season = null) => new()
     {
         Trial = EmptyThenBootstrapped(), Captures = season ?? new SyntheticCaptures(),
-        Console = new FakeConsole(ControlledIngestionRunner.CommitPhrase),
+        Console = new FakeConsole(CommitAnswer),
         Configure = handler =>
         {
             handler.Ok("/v4/competitions/PL", bootstrap.CompetitionJson);
@@ -618,7 +628,7 @@ public sealed class ControlledIngestionRunnerTests
             case "sport": rows = rows with { Season = season with { SportCode = "xx" } }; break;
             default: throw new ArgumentOutOfRangeException(nameof(scenario));
         }
-        return new() { Trial = trial.Scopes(rows), Captures = captures, Console = new FakeConsole(ControlledIngestionRunner.IngestPhrase) };
+        return new() { Trial = trial.Scopes(rows), Captures = captures, Console = new FakeConsole(IngestAnswer) };
     }
 
     private const string SameFixtures = "database 380, capture 380 (expected 380), missing 0, extra 0, repeated or unreadable 0, different teams 0";
@@ -663,7 +673,7 @@ public sealed class ControlledIngestionRunnerTests
         // The existing rows carry no status to compare; more finished matches than at bootstrap time is the normal case.
         var harness = new Harness
         {
-            Trial = Bootstrapped(), Captures = new SyntheticCaptures().WithFinished(160), Console = new FakeConsole(ControlledIngestionRunner.IngestPhrase)
+            Trial = Bootstrapped(), Captures = new SyntheticCaptures().WithFinished(160), Console = new FakeConsole(IngestAnswer)
         };
         Assert.Equal(ExitCodes.Success, await harness.RunAsync(IngestArgs));
         Assert.Contains("database rows check fixtures: " + SameFixtures, harness.Console.Output);
@@ -711,7 +721,7 @@ public sealed class ControlledIngestionRunnerTests
         {
             // The status check stops a fixture that differs between requests 3 and 5 earlier, so only --ingest can reach this one.
             Trial = scenario == "unfinished-with-score" ? Bootstrapped() : EmptyThenBootstrapped(),
-            Captures = captures, Console = new FakeConsole(ControlledIngestionRunner.CommitPhrase),
+            Captures = captures, Console = new FakeConsole(CommitAnswer),
             Configure = handler =>
             {
                 if (standings is not null) handler.Ok("/v4/competitions/PL/standings?season=2026", standings.StandingsJson);
@@ -846,7 +856,7 @@ public sealed class ControlledIngestionRunnerTests
     {
         var trial = new FakeTrialDatabase();
         trial.Scopes(ScopeSnapshot.Nothing, trial.Canonical.Snapshot(new ScopeState(Guid.NewGuid(), generation, null, null, batches)));
-        var harness = new Harness { Trial = trial, Console = new FakeConsole(ControlledIngestionRunner.CommitPhrase) };
+        var harness = new Harness { Trial = trial, Console = new FakeConsole(CommitAnswer) };
         Assert.Equal(ExitCodes.Stopped, await harness.RunAsync("--commit"));
         Assert.Contains("stop: state_not_reusable_after_bootstrap", harness.Console.Output);
         Assert.Contains("state: bootstrap committed; an unexpected state row", harness.Console.Output);
@@ -865,7 +875,7 @@ public sealed class ControlledIngestionRunnerTests
         TargetRefusedException? Refused(string step) => at == step ? new(TargetConfiguration.IdentityRefused) : null;
         var trial = new FakeTrialDatabase { ApplyFailure = Refused("C1"), InsertFailure = Refused("C2"), ExecuteFailure = Refused("C3") };
         trial.Scopes(ScopeSnapshot.Nothing, trial.Canonical.Snapshot());
-        var harness = new Harness { Trial = trial, Console = new FakeConsole(ControlledIngestionRunner.CommitPhrase) };
+        var harness = new Harness { Trial = trial, Console = new FakeConsole(CommitAnswer) };
         Assert.Equal(ExitCodes.Stopped, await harness.RunAsync("--commit"));
         Assert.Contains("stop: target_refused", harness.Console.Output);
         Assert.Contains(expected, harness.Console.Output);
@@ -877,7 +887,7 @@ public sealed class ControlledIngestionRunnerTests
     {
         var trial = new FakeTrialDatabase { CloseFails = true };
         trial.Scopes(ScopeSnapshot.Nothing, trial.Canonical.Snapshot());
-        var harness = new Harness { Trial = trial, Console = new FakeConsole(ControlledIngestionRunner.CommitPhrase) };
+        var harness = new Harness { Trial = trial, Console = new FakeConsole(CommitAnswer) };
         Assert.Equal(ExitCodes.Success, await harness.RunAsync("--commit"));
         Assert.Contains("C3 connection: committed; close failed", harness.Console.Output);
         Assert.Contains("state: batch published (generation 1)", harness.Console.Output);
@@ -892,7 +902,7 @@ public sealed class ControlledIngestionRunnerTests
             CloseFails = true, ExecuteOverride = new(CombinedIngestionDisposition.Rejected, Guid.Empty, "", Reason: "coverage_not_eligible")
         };
         trial.Scopes(trial.Canonical.Snapshot());
-        var harness = new Harness { Trial = trial, Console = new FakeConsole(ControlledIngestionRunner.IngestPhrase) };
+        var harness = new Harness { Trial = trial, Console = new FakeConsole(IngestAnswer) };
         Assert.Equal(ExitCodes.Stopped, await harness.RunAsync(IngestArgs));
         Assert.Contains("stop: combined_coverage_not_eligible", harness.Console.Output);
         Assert.Contains("C3 connection: close failed", harness.Console.Output);
@@ -904,7 +914,7 @@ public sealed class ControlledIngestionRunnerTests
     [Fact]
     public async Task CommitRunsC1C2C3InOrderAndPublishes()
     {
-        var harness = new Harness { Trial = EmptyThenBootstrapped(), Console = new FakeConsole(ControlledIngestionRunner.CommitPhrase) };
+        var harness = new Harness { Trial = EmptyThenBootstrapped(), Console = new FakeConsole(CommitAnswer) };
         Assert.Equal(ExitCodes.Success, await harness.RunAsync("--commit"));
         Assert.Equal(["apply-bootstrap", "insert-state", "execute"], harness.Trial.Writes);
         Assert.Equal(harness.Trial.InsertedStateId, harness.Trial.ExecutedRequest!.StateId);
@@ -927,7 +937,7 @@ public sealed class ControlledIngestionRunnerTests
     [Fact]
     public async Task CommitRefusesANonEmptyScopeBeforeAnyRequest()
     {
-        var harness = new Harness { Trial = Bootstrapped(), Console = new FakeConsole(ControlledIngestionRunner.CommitPhrase) };
+        var harness = new Harness { Trial = Bootstrapped(), Console = new FakeConsole(CommitAnswer) };
         Assert.Equal(ExitCodes.Stopped, await harness.RunAsync("--commit"));
         Assert.Contains("stop: scope_not_empty_use_ingest", harness.Console.Output);
         Assert.Empty(harness.Handler!.Calls);
@@ -941,7 +951,7 @@ public sealed class ControlledIngestionRunnerTests
     {
         var trial = new FakeTrialDatabase { ApplyFailure = new InvalidOperationException("Import commit outcome is indeterminate") };
         trial.Scopes(ScopeSnapshot.Nothing);
-        var harness = new Harness { Trial = trial, Console = new FakeConsole(ControlledIngestionRunner.CommitPhrase) };
+        var harness = new Harness { Trial = trial, Console = new FakeConsole(CommitAnswer) };
         Assert.Equal(ExitCodes.OutcomeUnknown, await harness.RunAsync("--commit"));
         Assert.Equal(["apply-bootstrap"], harness.Trial.Writes);
         Assert.Contains("state: unknown after C1 (bootstrap)", harness.Console.Output);
@@ -968,7 +978,7 @@ public sealed class ControlledIngestionRunnerTests
     [Fact]
     public async Task AfterC1TheResumeInsertsTheStateRowAndSkipsTheBootstrap()
     {
-        var harness = new Harness { Trial = Bootstrapped(), Console = new FakeConsole(ControlledIngestionRunner.IngestPhrase) };
+        var harness = new Harness { Trial = Bootstrapped(), Console = new FakeConsole(IngestAnswer) };
         Assert.Equal(ExitCodes.Success, await harness.RunAsync("--ingest", "--commit"));
         Assert.Equal(["/v4/competitions/PL/standings?season=2026", "/v4/competitions/PL/matches?season=2026"], harness.Handler!.Calls);
         Assert.Equal(["insert-state", "execute"], harness.Trial.Writes);
@@ -983,7 +993,7 @@ public sealed class ControlledIngestionRunnerTests
         var harness = new Harness
         {
             Trial = Bootstrapped(new ScopeState(existing, 0, null, null, 0)),
-            Console = new FakeConsole(ControlledIngestionRunner.IngestPhrase)
+            Console = new FakeConsole(IngestAnswer)
         };
         Assert.Equal(ExitCodes.Success, await harness.RunAsync("--ingest", "--commit"));
         Assert.Equal(["execute"], harness.Trial.Writes);
@@ -996,7 +1006,7 @@ public sealed class ControlledIngestionRunnerTests
     {
         var trial = new FakeTrialDatabase { InsertFailure = new TimeoutException("synthetic") };
         trial.Scopes(trial.Canonical.Snapshot());
-        var harness = new Harness { Trial = trial, Console = new FakeConsole(ControlledIngestionRunner.IngestPhrase) };
+        var harness = new Harness { Trial = trial, Console = new FakeConsole(IngestAnswer) };
         Assert.Equal(ExitCodes.OutcomeUnknown, await harness.RunAsync("--ingest", "--commit"));
         Assert.Equal(["insert-state"], harness.Trial.Writes);
         Assert.Contains("C2 state row: outcome unknown", harness.Console.Output);
@@ -1014,7 +1024,7 @@ public sealed class ControlledIngestionRunnerTests
         {
             Trial = Bootstrapped(new ScopeState(Guid.NewGuid(), generation, checkpoint ? Guid.NewGuid() : null,
                 baseline ? Guid.NewGuid() : null, batches)),
-            Console = new FakeConsole(ControlledIngestionRunner.IngestPhrase)
+            Console = new FakeConsole(IngestAnswer)
         };
         Assert.Equal(ExitCodes.Stopped, await harness.RunAsync("--ingest", "--commit"));
         Assert.Contains("stop: state_not_reusable", harness.Console.Output);
@@ -1027,7 +1037,7 @@ public sealed class ControlledIngestionRunnerTests
     {
         var trial = new FakeTrialDatabase();
         trial.Scopes(trial.Canonical.Snapshot() with { MatchMappings = 379 });
-        var harness = new Harness { Trial = trial, Console = new FakeConsole(ControlledIngestionRunner.IngestPhrase) };
+        var harness = new Harness { Trial = trial, Console = new FakeConsole(IngestAnswer) };
         Assert.Equal(ExitCodes.Stopped, await harness.RunAsync("--ingest", "--commit"));
         Assert.Contains("stop: mappings_incomplete", harness.Console.Output);
         Assert.Empty(harness.Trial.Writes);
@@ -1043,7 +1053,7 @@ public sealed class ControlledIngestionRunnerTests
             ExecuteOverride = new(disposition, Guid.Empty, "", Reason: "authoritative_batch_lookup_required")
         };
         trial.Scopes(trial.Canonical.Snapshot(new ScopeState(Guid.NewGuid(), 0, null, null, 0)));
-        var harness = new Harness { Trial = trial, Console = new FakeConsole(ControlledIngestionRunner.IngestPhrase) };
+        var harness = new Harness { Trial = trial, Console = new FakeConsole(IngestAnswer) };
         Assert.Equal(ExitCodes.OutcomeUnknown, await harness.RunAsync("--ingest", "--commit"));
         var request = harness.Trial.ExecutedRequest!;
         var fingerprint = BatchLookup.ExpectedFingerprint(request, harness.Trial.ExecutedEvidence!);
@@ -1098,7 +1108,7 @@ public sealed class ControlledIngestionRunnerTests
             ExecuteFailure = scenario == "throws" ? new InvalidOperationException("synthetic") : null
         };
         trial.Scopes(trial.Canonical.Snapshot(new ScopeState(Guid.NewGuid(), 0, null, null, 0)));
-        var harness = new Harness { Trial = trial, Console = new FakeConsole(ControlledIngestionRunner.IngestPhrase) };
+        var harness = new Harness { Trial = trial, Console = new FakeConsole(IngestAnswer) };
         Assert.Equal(ExitCodes.Stopped, await harness.RunAsync("--ingest", "--commit"));
         Assert.Contains("stop: " + reason + Environment.NewLine, harness.Console.Output);
         Assert.Contains("resume with --ingest --commit", harness.Console.Output);
@@ -1109,7 +1119,7 @@ public sealed class ControlledIngestionRunnerTests
     {
         var trial = new FakeTrialDatabase { ExecuteOverride = new(CombinedIngestionDisposition.InvalidationOnly, Guid.Empty, "", 1) };
         trial.Scopes(trial.Canonical.Snapshot(new ScopeState(Guid.NewGuid(), 0, null, null, 0)));
-        var harness = new Harness { Trial = trial, Console = new FakeConsole(ControlledIngestionRunner.IngestPhrase) };
+        var harness = new Harness { Trial = trial, Console = new FakeConsole(IngestAnswer) };
         Assert.Equal(ExitCodes.Stopped, await harness.RunAsync("--ingest", "--commit"));
         Assert.Contains("stop: combined_invalidation_only_defect", harness.Console.Output);
         Assert.Contains("state: invalidation-only batch committed", harness.Console.Output);
@@ -1125,7 +1135,7 @@ public sealed class ControlledIngestionRunnerTests
                 [new(SportStats.Application.Football.IdentityResolution.IdentityResolutionFailureCode.RelationshipConflict, "Matches[3].Metadata", "x")])
         };
         trial.Scopes(ScopeSnapshot.Nothing);
-        var harness = new Harness { Trial = trial, Console = new FakeConsole(ControlledIngestionRunner.CommitPhrase) };
+        var harness = new Harness { Trial = trial, Console = new FakeConsole(CommitAnswer) };
         Assert.Equal(ExitCodes.Stopped, await harness.RunAsync("--commit"));
         Assert.Equal(["apply-bootstrap"], harness.Trial.Writes);
         Assert.Contains("stop: bootstrap_rejected", harness.Console.Output);
@@ -1134,7 +1144,7 @@ public sealed class ControlledIngestionRunnerTests
     [Fact]
     public async Task K1SpanOverFiveMinutesStopsTheCommitBeforeAnyWrite()
     {
-        var harness = new Harness { Trial = EmptyThenBootstrapped(), Console = new FakeConsole(ControlledIngestionRunner.CommitPhrase) };
+        var harness = new Harness { Trial = EmptyThenBootstrapped(), Console = new FakeConsole(CommitAnswer) };
         harness.Clock.Step = TimeSpan.FromSeconds(60);
         Assert.Equal(ExitCodes.Stopped, await harness.RunAsync("--commit"));
         Assert.Contains("stop: capture_span_exceeds_5_minutes", harness.Console.Output);
@@ -1149,13 +1159,13 @@ public sealed class ControlledIngestionRunnerTests
     {
         var outputs = new List<string>();
         async Task Run(Harness harness, params string[] args) { await harness.RunAsync(args); outputs.Add(harness.Console.Output); }
-        var published = new Harness { Trial = EmptyThenBootstrapped(), Console = new FakeConsole(ControlledIngestionRunner.CommitPhrase) };
+        var published = new Harness { Trial = EmptyThenBootstrapped(), Console = new FakeConsole(CommitAnswer) };
         await Run(published, "--commit");
         Assert.All(published.Handler!.Tokens, token => Assert.Equal(SyntheticCaptures.FakeToken, token));
         await Run(new Harness { Trial = EmptyThenBootstrapped() });
         await Run(new Harness { Trial = EmptyThenBootstrapped(), Captures = new SyntheticCaptures().With(3, f => f with { Status = "IN_PLAY" }) });
         await Run(new Harness { Trial = new FakeTrialDatabase { ApplyFailure = new InvalidOperationException(SyntheticCaptures.FakePassword) }
-            .Scopes(ScopeSnapshot.Nothing), Console = new FakeConsole(ControlledIngestionRunner.CommitPhrase) }, "--commit");
+            .Scopes(ScopeSnapshot.Nothing), Console = new FakeConsole(CommitAnswer) }, "--commit");
         await Run(new Harness { Trial = new FakeTrialDatabase { VerifyFailure = new InvalidOperationException(
             "Host=x;Password=" + SyntheticCaptures.FakePassword + ";Token=" + SyntheticCaptures.FakeToken) } });
         await Run(new Harness { Trial = EmptyThenBootstrapped(), Configure = h => h.Timeout("/v4/competitions/PL/teams") });
@@ -1165,13 +1175,13 @@ public sealed class ControlledIngestionRunnerTests
             [new(SportStats.Application.Football.IdentityResolution.IdentityResolutionFailureCode.RelationshipConflict, secret, secret)]);
         FakeConsole Typed(string answer) => new(answer);
         FakeTrialDatabase Ready(FakeTrialDatabase trial) => trial.Scopes(trial.Canonical.Snapshot());
-        await Run(new Harness { Trial = Ready(new() { InsertFailure = new TimeoutException(secret) }), Console = Typed(ControlledIngestionRunner.IngestPhrase) }, IngestArgs);
-        await Run(new Harness { Trial = Ready(new() { ExecuteFailure = new InvalidOperationException(secret) }), Console = Typed(ControlledIngestionRunner.IngestPhrase) }, IngestArgs);
+        await Run(new Harness { Trial = Ready(new() { InsertFailure = new TimeoutException(secret) }), Console = Typed(IngestAnswer) }, IngestArgs);
+        await Run(new Harness { Trial = Ready(new() { ExecuteFailure = new InvalidOperationException(secret) }), Console = Typed(IngestAnswer) }, IngestArgs);
         foreach (var disposition in new[] { CombinedIngestionDisposition.CommitUnknown, CombinedIngestionDisposition.CleanupUnknown, CombinedIngestionDisposition.InvalidationOnly })
             await Run(new Harness { Trial = Ready(new() { CloseFails = true, ExecuteOverride = new(disposition, Guid.Empty, "") }),
-                Console = Typed(ControlledIngestionRunner.IngestPhrase) }, IngestArgs);
+                Console = Typed(IngestAnswer) }, IngestArgs);
         await Run(new Harness { Trial = new FakeTrialDatabase { PreviewResult = conflict } }, "--commit");
-        await Run(new Harness { Trial = new FakeTrialDatabase { ApplyResult = conflict }, Console = Typed(ControlledIngestionRunner.CommitPhrase) }, "--commit");
+        await Run(new Harness { Trial = new FakeTrialDatabase { ApplyResult = conflict }, Console = Typed(CommitAnswer) }, "--commit");
         await Run(new Harness { Trial = EmptyThenBootstrapped(), Captures = new SyntheticCaptures().With(1, f => f with { HomeGoals = 1 }) });
         await Run(new Harness { Trial = EmptyThenBootstrapped(), Console = Typed(secret) }, "--commit");
         await Run(new Harness { Trial = new FakeTrialDatabase { VerifyFailure = new OperationCanceledException(secret) } });

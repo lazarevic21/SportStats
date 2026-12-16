@@ -41,7 +41,7 @@ try
     var normalizer = new FootballDataNormalizer();
     var runner = new ControlledIngestionRunner(() => new EfTrialDatabase(connectionString), () => new EfReaderDatabase(connectionString),
         capture, new InitialImportValidator(normalizer, normalizer), clock, new SystemConsole(),
-        ControlledIngestionRunner.DefaultPromptTimeout);
+        ControlledIngestionRunner.DefaultPromptTimeout, ControlledIngestionRunner.NewConfirmationCode);
     return await runner.RunAsync(options, cancellation.Token);
 }
 catch (TargetRefusedException refused)

@@ -2674,8 +2674,8 @@ requests); D, an offline rehearsal. **D is chosen. B stays an option for later.*
 
 ## P5-6 preparation, 2026-12-16: offline prompt rehearsal (option D)
 
-Status: harness built and checked by the Tech Lead. **The user's run is not done yet.** P5-6 does not start before it has passed and
-its result is recorded here.
+Status: **round 1 failed in case e (2026-12-16). The tool is fixed; round 2 is not run yet.** P5-6 does not start before round 2 has passed
+and its result is recorded here.
 
 **Does the prompt end with a newline? Yes.** `ControlledIngestionRunner.ConfirmAsync` prints it with `report.Line`, which is
 `WriteLine`. So it passes through `| Tee-Object` at once, and no tool fix is needed. A test now keeps it that way.
@@ -2702,7 +2702,7 @@ otherwise and is corrected.
   passed. In the first run 2 `ApiStartupTests` failed; they passed in the next 6 runs of the same build. This is taken to be KI-1.
 - `git diff --check`: clean. `src/` and `tools/`: unchanged. No independent review.
 
-### Runbook for the user
+### Runbook for the user (round 1, used at `f33a090`; do not use it again)
 
 No credentials, no provider, no database. About 6 minutes. Use the same kind of normal PowerShell window as for P5-6, from the
 worktree root.
@@ -2757,7 +2757,7 @@ The prompt `Type COMMIT PL 2026 TRIAL to confirm this invocation's writes:` must
 | d | nothing more from the tool and **no `exit=` line**. The file ends with the prompt line |
 | e | the same as b. This proves that the pasted text was discarded: otherwise your Enter would have confirmed the phrase |
 
-Each case ends with `finally ran` on the screen (not in the file), and the `PS>` prompt works again. In case a, `Published` and `committed` describe
+Each case ends with `finally ran` on the screen (not in the file; in case d it may be missing), and the `PS>` prompt works again. In case a, `Published` and `committed` describe
 the in-memory fakes; nothing is stored.
 
 **4. Stop rule.** Stop and report if the prompt does not appear, if a `fake write` line appears in any case other than a, or if any line differs. Then
@@ -2766,7 +2766,133 @@ P5-6 does not start.
 **5. Report.** Tell the Tech Lead for each case whether the prompt was visible before you answered, and that the five files are ready. The Tech Lead
 reads them, records the result here, and gives you the final HEAD hash for P5-6 step 1.1.
 
-### Result
+### Result of round 1, 2026-12-16: case e failed
+
+The user ran the five cases at HEAD `f33a090`, in Windows PowerShell 5.1.19041.7940 in the classic console window (conhost, not Windows Terminal).
+
+| Case | Result |
+| --- | --- |
+| a. Exact phrase | passed: prompt visible, fake writes, `exit=0` |
+| b. Wrong phrase | passed: refused, `exit=2` |
+| c. No answer | passed: refused after 120 s, `exit=2` |
+| d. Ctrl+C | passed: no `exit=` line, `PS>` came back. A first attempt was stopped during the silence and run again, which overwrote its file |
+| **e. Pasted early** | **failed.** The phrase was pasted once during the silence and only Enter was pressed at the prompt. The run **confirmed**: three fake writes, `exit=0` |
+
+Nothing real was written: there is no database behind the harness. With the real tool, this would have been a committed run.
+
+The user reported the key `p5-trial-20261216T165812` for case e. The file now holds `...T170002`, written at 18:00:02 local time. So case e ran at least twice,
+the later run overwrote the file, and both runs confirmed. In the file, C3 came about 4 s after the capture ended.
+
+### Diagnosis (offline)
+
+**How the tool discards input.** Just before the prompt, `SystemConsole.DiscardPendingInput` reads and drops every key that is waiting in the console
+(`while (Console.KeyAvailable) Console.ReadKey(intercept: true)`). It can only drop what has arrived **by then**.
+
+**Tests.** A small probe and the harness were run in real conhost windows with conhost's own Paste command, on a private clipboard. The user's clipboard was not touched.
+
+| Sequence | Result |
+| --- | --- |
+| Real paste before the discard | 67 input events, 20 characters dropped, the answer is empty. The discard works for a real paste |
+| Window frozen, real paste **after** the discard | the phrase is accepted |
+| The same with the harness at `f33a090` | **the failure of case e: three fake writes** |
+
+**Cause, reproduced.** In the classic console, a selection (title bar: "Select ...") freezes the display. The tool does not notice, because its output goes into the
+pipe. It discards (nothing has arrived yet), prints the prompt and starts to read, while the screen still shows `path:`. A paste then ends the
+selection, the manifest and the prompt appear at once, and the pasted phrase is already in the answer. Enter confirms it.
+
+**Very likely, not proven,** in the user's window: the user clicked into the window before pasting (their answer, 2026-12-16), and such a click can start a
+selection (QuickEdit). The timing fits too. They did not notice the title, so "Select" is not confirmed. What is certain is that the paste arrived after the discard. No better discard can prevent that: the tool cannot know when the prompt is visible.
+
+**Why the Tech Lead's check missed it.** It sent its keys early and never froze the window, so it tested only the first row.
+
+### Fix (tool only; `src/` unchanged)
+
+The phrase now ends with a **code**: four random digits, made for every prompt and shown only there. For example:
+
+```text
+Type COMMIT PL 2026 TRIAL 4821 to confirm this invocation's writes:
+```
+
+- The whole line must match. The phrase alone, a wrong code or a code of an earlier run writes nothing and ends with `exit=2`.
+- The same holds for `--ingest --commit`, with `COMMIT PL 2026 TRIAL INGEST <code>`.
+- The discard stays, as a second guard. So do the 120 s limit and the refusal of redirected input.
+- The code is not a secret. It proves that the prompt was read. It does not prove that the counts were checked.
+- Changed: `ControlledIngestionRunner.cs`, `Program.cs` and `README.md` in `tools/SportStats.ControlledIngestion/`, and three test files.
+- The path of `--preview` does not change, because it never reaches the prompt. So attempt 3 stays valid.
+
+**Check of the fix in real conhost windows (Tech Lead).**
+
+| Sequence | Result |
+| --- | --- |
+| Window frozen, late paste, Enter (the failing sequence) | refused, no fake write, `exit=2` |
+| Early paste, Enter | refused, no fake write, `exit=2` |
+| The phrase with the shown code, Enter | three fake writes, `exit=0` |
+
+**Verification (2026-12-16, offline; every `SPORTSTATS_*`, `FootballData__*` and `PG*` variable unset, 0 set).**
+- `dotnet build SportStats.slnx -c Release --no-incremental`: 0 warnings, 0 errors.
+- `dotnet test ... --filter "Category!=PostgreSQLLive&Category!=PostgreSQLCommitProbe"`: UnitTests 2191 passed (10 new), IntegrationTests 447 passed.
+- `git diff --check`: clean. `git diff HEAD -- src`: empty. No independent review.
+
+### Runbook for the user, round 2
+
+Cases a, b and e again, because the prompt changed, and a new case f for the frozen window. Cases c and d do not depend on the phrase and are not repeated. No credentials, no
+provider, no database. About 4 minutes, in the same kind of window as in round 1, from the worktree root.
+
+**Type the phrase only after you have seen the `REHEARSAL:` line in this run.** Without it, stop.
+
+**1. Check and build.**
+
+```powershell
+git rev-parse HEAD
+git status --short
+"leftover=$(@(Get-ChildItem Env: | Where-Object Name -match '^(SPORTSTATS_|FootballData|PG)').Count)"
+dotnet build tests/SportStats.UnitTests/SportStats.UnitTests.csproj -c Release
+```
+
+Expected: the hash from the Tech Lead, nothing, `leftover=0`, and `Build succeeded.` with 0 warnings and 0 errors.
+
+**2. Run the four cases.** For each, first paste its line, then the run block. `<code>` is the number in **your** prompt.
+
+| Case | First paste this | What you do |
+| --- | --- | --- |
+| a. Right answer | `$case = 'a-exact'` | at the prompt, type `COMMIT PL 2026 TRIAL <code>` with the digits you see, and press Enter |
+| b. No code | `$case = 'b-nocode'` | at the prompt, type `COMMIT PL 2026 TRIAL` without the digits, and press Enter |
+| e. Pasted early | `$case = 'e-early'` | exactly as in round 1: copy `COMMIT PL 2026 TRIAL`, paste it once during the silence after `path:`. At the prompt, press **only Enter** |
+| f. Frozen window | `$case = 'f-frozen'` | copy `COMMIT PL 2026 TRIAL`. After `path:`, left-click once into the text of the window. The title should start with "Select". Wait 40 seconds, then press Ctrl+V once. When the prompt appears, press **only Enter** |
+
+The run block. It refuses to overwrite a file:
+
+```powershell
+$rehearsalFile = ".local/p5-6-prompt-rehearsal-2-$case.txt"
+if (Test-Path $rehearsalFile) { "STOP: $rehearsalFile already exists" } else {
+    dotnet tests/SportStats.UnitTests/bin/Release/net10.0/SportStats.UnitTests.dll prompt-rehearsal | Tee-Object -FilePath $rehearsalFile
+    "exit=$LASTEXITCODE" | Tee-Object -FilePath $rehearsalFile -Append
+}
+```
+
+To repeat a case, use a new name, for example `$case = 'e-early-again'`, and say so in the report.
+
+**3. Expected output.** The first lines and the manifest are as in round 1. The prompt is now:
+
+```text
+Type COMMIT PL 2026 TRIAL <4 digits> to confirm this invocation's writes:
+```
+
+| Case | Lines after the prompt |
+| --- | --- |
+| a | the three `REHEARSAL: fake write ...` lines with the C1, C2 and C3 lines between them, `REHEARSAL: would commit; fake writes apply-bootstrap, insert-state, execute`, `exit=0` |
+| b, e, f | `Commit not confirmed. No writes performed.`, `REHEARSAL: ended without any fake write`, `exit=2` |
+
+- The digits differ from case to case.
+- In e and f the pasted phrase may be visible next to the prompt. That is the old fault, and it is harmless now.
+- If the title does not show "Select" in case f, the window did not freeze. Report that; it is not a failure.
+
+**4. Stop rule.** Stop and report if a `fake write` line appears in any case other than a, if a prompt has no code, or if any line differs. Then P5-6 does not start.
+
+**5. Report.** For each case: was the prompt visible before you answered? For e and f: did the title show "Select", and did you see the pasted text? The Tech Lead then
+reads the files and records the result.
+
+### Result of round 2
 
 Not run yet.
 
@@ -2800,18 +2926,18 @@ git rev-parse HEAD
 git log -1 --format=%s
 git rev-parse HEAD~1
 git status --short
-git diff --quiet 1ecfd3360c30155c1c35bc7abe6cb285a22866ab -- . ':(exclude)docs' ':(exclude)tests'; "code-unchanged=$LASTEXITCODE"
+git diff --quiet <HASH OF THE PROMPT FIX> -- . ':(exclude)docs'; "code-unchanged=$LASTEXITCODE"
 Test-Path .local\p5-6-commit-run.txt
 dotnet build tools/SportStats.ControlledIngestion/SportStats.ControlledIngestion.csproj -c Release
 ```
 
 Expected, in this order:
 - The full HEAD hash that the Tech Lead gives you after the commit. This file cannot contain its own commit hash.
-- The subject and the parent hash of that commit. **Both are filled in here when the rehearsal result is recorded.** Until then, this step
-  cannot pass.
+- The subject and the parent hash of that commit. **These two and `<HASH OF THE PROMPT FIX>` are filled in here when the result of round 2 is
+  recorded.** Until then, this step cannot pass.
 - `git status --short` prints nothing.
-- `code-unchanged=0`: `src/`, `tools/` and the build files are exactly those that passed attempt 3 (`1ecfd33`). Only `docs/` and `tests/` may
-  differ, because the rehearsal harness was added to the tests.
+- `code-unchanged=0`: the code is exactly the code that passed round 2 of the prompt rehearsal. Against attempt 3 (`1ecfd33`), `src/` is unchanged and
+  `tools/` differs only by the code in the prompt.
 - `False`: the committed run has no capture file yet. `True` means it was already started, so stop.
 - `Build succeeded.`, `0 Warning(s)`, `0 Error(s)`.
 
@@ -2946,7 +3072,9 @@ try {
 ```
 
 - Paste the whole block at once, then press Enter until the first `Read-Host` prompt appears.
-- After the `path:` line nothing is printed for about 30 seconds. Do not press anything.
+- After the `path:` line nothing is printed for about 30 seconds. Do not press anything, paste anything or **click into the window**.
+- **A frozen window:** if the title starts with "Select", the display has stopped but the tool has not. The 120 seconds may already be running. Press Esc once. If you did
+  not have the time to check the manifest, press Enter only, and nothing is written.
 - Then all the lines up to the prompt appear almost together.
 - **After you have typed the phrase, never press Ctrl+C and never close the window** until `exit=` appears. A lock may be waited for up to 15 s.
 - The phrase you type is not in the file. That is normal.
@@ -2985,7 +3113,7 @@ Expected: `leftover=0`. Then paste. Leave the window open until the Tech Lead ha
 | **21** | `bootstrap preview Competitions: created 1, existing 0, rejected 0, conflicted 0` | exact |
 | **22-26** | the same line for `Seasons` 1, `Teams` 20, `Matches` 380, `Memberships` 20, `Mappings` 402 | these numbers for `created`; the other three are 0 |
 | **27** | `rehearsal (in memory, no database): Published, reached commit yes` | exact |
-| **28** | `Type COMMIT PL 2026 TRIAL to confirm this invocation's writes:` | exact |
+| **28** | `Type COMMIT PL 2026 TRIAL <4 digits> to confirm this invocation's writes:` | exact, with four digits |
 
 **This is the manifest: rows 3 to 27. Nothing is written yet.** The tool prints counts only. It does not print the manifest digest that
 D-P5-4 mentions, so your approval is based on the counts.
@@ -2999,13 +3127,13 @@ D-P5-4 mentions, so your approval is based on the counts.
 
 The tool stops by itself when most of these are wrong. It **cannot** know your match count, so check 2 is only yours.
 
-**If all five are right, type exactly this and press Enter:**
+**If all five are right, type the phrase with the four digits of your own prompt, and press Enter.** If the prompt shows 4821, for example:
 
 ```text
-COMMIT PL 2026 TRIAL
+COMMIT PL 2026 TRIAL 4821
 ```
 
-Capital letters, single spaces, nothing before or after it. This one phrase approves C1, C2 and C3 together; there is no second
+Capital letters, single spaces, nothing before or after it. **Type it; do not paste it.** The digits are new in every run, so do not copy the example. This one phrase approves C1, C2 and C3 together; there is no second
 question.
 
 **If anything is wrong, or you are not sure: press Enter with nothing typed.** That writes nothing and ends with `exit=2`. Doing nothing for 120 seconds
@@ -3116,7 +3244,7 @@ makes a new capture; the old one is never reused. The Tech Lead gives you the fu
 block of section 3 with these differences:
 - `--ingest --commit` in place of `--commit`;
 - `.local/p5-6-ingest-run.txt` in place of `.local/p5-6-commit-run.txt`, everywhere in the block;
-- the phrase is `COMMIT PL 2026 TRIAL INGEST`.
+- the phrase is `COMMIT PL 2026 TRIAL INGEST` with the four digits of that prompt.
 
 ### 7. After a published run
 
