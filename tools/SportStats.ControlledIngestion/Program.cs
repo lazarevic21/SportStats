@@ -20,7 +20,8 @@ try
 {
     TargetConfiguration.RefuseAmbientOptions(Environment.GetEnvironmentVariable(TargetConfiguration.OptionsVariable));
     var clock = new SystemClock();
-    var lookup = options.Mode is ControlledIngestionMode.LookupBootstrap or ControlledIngestionMode.LookupBatch;
+    var lookup = options.Mode is ControlledIngestionMode.LookupBootstrap or ControlledIngestionMode.LookupBatch
+        or ControlledIngestionMode.LookupRecentForm;
     // Validate the target before any provider client exists or any request can be made.
     var connectionString = TargetConfiguration.Validate(Environment.GetEnvironmentVariable(
         lookup ? TargetConfiguration.ReaderVariable : TargetConfiguration.IngestVariable),

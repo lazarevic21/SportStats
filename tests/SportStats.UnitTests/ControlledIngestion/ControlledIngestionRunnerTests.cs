@@ -1092,6 +1092,22 @@ public sealed class ControlledIngestionRunnerTests
     }
 
     [Theory]
+    [InlineData(true, ExitCodes.Success, "lookup recent form: equal")]
+    [InlineData(false, ExitCodes.LookupConflict, "lookup recent form: NOT equal (checkpoint_missing); stop and report")]
+    public async Task LookupRecentFormReadsOnlyAndReportsTheComparison(bool present, int exit, string last)
+    {
+        var harness = new Harness { Reader = new FakeReaderDatabase { RecentForm = present ? RecentFormCheckTests.Evidence() : null } };
+        var state = Guid.NewGuid();
+        Assert.Equal(exit, await harness.RunAsync("--lookup", "recent-form", "--state", state.ToString("D")));
+        Assert.Equal(state, harness.Reader.RecentFormState);
+        Assert.Equal(["verify", "read-recent-form"], harness.Reader.Operations);
+        Assert.EndsWith(last, harness.Console.Output.TrimEnd());
+        Assert.DoesNotContain(SyntheticCaptures.TeamNameMarker, harness.Console.Output);
+        Assert.Empty(harness.Handler!.Calls);
+        Assert.Empty(harness.Trial.Operations);
+    }
+
+    [Theory]
     [InlineData("rejected", "combined_coverage_not_eligible")]
     [InlineData("stale", "combined_recapture_required")]
     [InlineData("throws", "combined_failed_before_commit")]

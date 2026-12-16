@@ -2,14 +2,14 @@ using System.Globalization;
 
 namespace SportStats.ControlledIngestion;
 
-internal enum ControlledIngestionMode { Preview, Commit, IngestCommit, LookupBootstrap, LookupBatch }
+internal enum ControlledIngestionMode { Preview, Commit, IngestCommit, LookupBootstrap, LookupBatch, LookupRecentForm }
 
 /// <summary>Exact flags only. No duplicates, no free values except the validated lookup triple.</summary>
 internal sealed record ControlledIngestionOptions(ControlledIngestionMode Mode, Guid? StateId = null,
     string? IdempotencyKey = null, string? Fingerprint = null)
 {
     internal const string Usage = "No requests made. Usage: [--preview] | --commit | --ingest --commit | --lookup bootstrap | "
-        + "--lookup batch --state <guid> --key <key> --fingerprint <64 hex>";
+        + "--lookup batch --state <guid> --key <key> --fingerprint <64 hex> | --lookup recent-form --state <guid>";
 
     internal static bool TryParse(IReadOnlyList<string> args, out ControlledIngestionOptions options)
     {
@@ -38,6 +38,12 @@ internal sealed record ControlledIngestionOptions(ControlledIngestionMode Mode, 
             if (lookup == "bootstrap" && !lookupValues)
             {
                 options = new(ControlledIngestionMode.LookupBootstrap);
+                return true;
+            }
+            if (lookup == "recent-form" && key is null && fingerprint is null
+                && Guid.TryParseExact(state, "D", out var formState) && formState != Guid.Empty)
+            {
+                options = new(ControlledIngestionMode.LookupRecentForm, formState);
                 return true;
             }
             if (lookup != "batch" || !Guid.TryParseExact(state, "D", out var stateId) || stateId == Guid.Empty

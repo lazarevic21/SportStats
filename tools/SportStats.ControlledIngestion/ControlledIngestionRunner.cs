@@ -45,6 +45,7 @@ internal sealed class ControlledIngestionRunner(Func<ITrialDatabase> trialFactor
             {
                 ControlledIngestionMode.LookupBootstrap => await LookupBootstrapAsync(token),
                 ControlledIngestionMode.LookupBatch => await LookupBatchAsync(options, token),
+                ControlledIngestionMode.LookupRecentForm => await LookupRecentFormAsync(options, token),
                 _ => await IngestAsync(options.Mode, token)
             };
         }
@@ -109,6 +110,19 @@ internal sealed class ControlledIngestionRunner(Func<ITrialDatabase> trialFactor
             LookupOutcome.NotCommitted => ExitCodes.LookupNotCommitted,
             _ => ExitCodes.LookupConflict
         };
+    }
+
+    /// <summary>P5-7 check 6 under the named exception E1. Exit 0 only when the reader equals the calculator.</summary>
+    private async Task<int> LookupRecentFormAsync(ControlledIngestionOptions options, CancellationToken token)
+    {
+        report.Line("mode: lookup recent form (read-only, sportstats_trial_reader, exception E1)");
+        var reader = readerFactory();
+        await reader.VerifyTargetAsync(token);
+        var evidence = await reader.ReadRecentFormAsync(options.StateId!.Value, token);
+        var check = RecentFormCheck.Compare(evidence);
+        foreach (var line in check.Lines) report.Line(line);
+        report.Line("lookup recent form: " + (check.Equal ? "equal" : "NOT equal (" + check.Reason + "); stop and report"));
+        return check.Equal ? ExitCodes.Success : ExitCodes.LookupConflict;
     }
 
     private async Task<int> IngestAsync(ControlledIngestionMode mode, CancellationToken token)

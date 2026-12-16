@@ -14,6 +14,11 @@ with its own approval.
 | `--ingest --commit` | 2 (standings, season matches) | `sportstats_ingest` | C2 if missing, C3, after `COMMIT PL 2026 TRIAL INGEST <code>` |
 | `--lookup bootstrap` | 0 | `sportstats_trial_reader`, read-only | none |
 | `--lookup batch --state <guid> --key <key> --fingerprint <hex>` | 0 | `sportstats_trial_reader`, read-only | none |
+| `--lookup recent-form --state <guid>` | 0 | `sportstats_trial_reader`, read-only | none |
+
+`--lookup recent-form` is P5-7 check 6. It calls the internal `ReadCoreAsync` on the trial data, which only the named exception E1 in the plan allows,
+and only for P5-7. It compares the answer with `RecentFormCalculator` on the versions of the current checkpoint. Exit 0 means equal, 5 means not
+equal. The public reader stays closed.
 
 Before C1, and in the `--preview` verdict, the tool compares the bootstrap list (requests 1 to 3) with the season list
 (request 5): 380 fixtures and 20 teams in each, the same provider ids, and the same teams and season per fixture. The

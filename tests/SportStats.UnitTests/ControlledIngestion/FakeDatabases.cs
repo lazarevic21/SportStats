@@ -117,4 +117,13 @@ internal sealed class FakeReaderDatabase : IReaderDatabase
         LookupArguments = (stateId, idempotencyKey);
         return Task.FromResult(Rows);
     }
+
+    internal RecentFormEvidence? RecentForm { get; init; }
+    internal Guid? RecentFormState { get; private set; }
+    public Task<RecentFormEvidence?> ReadRecentFormAsync(Guid stateId, CancellationToken token)
+    {
+        Operations.Add("read-recent-form");
+        RecentFormState = stateId;
+        return Task.FromResult(RecentForm);
+    }
 }

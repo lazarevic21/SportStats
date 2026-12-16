@@ -33,7 +33,20 @@ public sealed class ControlledIngestionOptionsTests
             (options.Mode, options.StateId!.Value, options.IdempotencyKey, options.Fingerprint));
     }
 
+    [Fact]
+    public void AcceptsAValidatedRecentFormLookup()
+    {
+        var state = Guid.NewGuid();
+        Assert.True(ControlledIngestionOptions.TryParse(["--lookup", "recent-form", "--state", state.ToString("D")], out var options));
+        Assert.Equal((ControlledIngestionMode.LookupRecentForm, state), (options.Mode, options.StateId!.Value));
+    }
+
     [Theory]
+    [InlineData("--lookup", "recent-form")]
+    [InlineData("--lookup", "recent-form", "--state", "not-a-guid")]
+    [InlineData("--lookup", "recent-form", "--state", "00000000-0000-0000-0000-000000000000")]
+    [InlineData("--lookup", "recent-form", "--state", "7f4b6c1e-1d1a-4e8f-9a33-2b7a1a6c9d01", "--key", "k")]
+    [InlineData("--lookup", "recent-form", "--state", "7f4b6c1e-1d1a-4e8f-9a33-2b7a1a6c9d01", "--commit")]
     [InlineData("--ingest")]
     [InlineData("--commit", "--commit")]
     [InlineData("--preview", "--commit")]

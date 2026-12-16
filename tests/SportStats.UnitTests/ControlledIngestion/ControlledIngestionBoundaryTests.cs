@@ -264,7 +264,7 @@ public sealed class ReaderQueryTests
 {
     private const BindingFlags Declared = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
 
-    private static string[] Relations(string sql) => Regex.Matches(sql, "\\b(?:FROM|JOIN)\\s+([\\w.\"]+)", RegexOptions.IgnoreCase)
+    internal static string[] Relations(string sql) => Regex.Matches(sql, "\\b(?:FROM|JOIN)\\s+([\\w.\"]+)", RegexOptions.IgnoreCase)
         .Select(x => x.Groups[1].Value.Replace("\"", "")).ToArray();
 
     [Fact]
@@ -294,7 +294,9 @@ public sealed class ReaderQueryTests
             .Select(x => x.ParameterType == typeof(Guid) ? (object)Guid.NewGuid() : "k").ToArray())!).ToQueryString())).ToArray();
         Assert.Equal(new[]
         {
-            "football.ingestion_batches", "football.match_external_ids", "football.season_ingestion_state", "football.season_teams",
+            "football.checkpoint_matches", "football.coverage_checkpoints",
+            "football.ingestion_batches", "football.match_external_ids", "football.match_versions", "football.season_ingestion_state",
+            "football.season_ingestion_state", "football.season_teams",
             "football.team_external_ids", "platform.competition_external_ids", "platform.season_external_ids"
         }, touched.Order(StringComparer.Ordinal));
         Assert.Equal(new[] { "pg_catalog.pg_auth_members", "pg_catalog.pg_database", "pg_catalog.pg_roles" },
@@ -307,6 +309,10 @@ public sealed class ReaderQueryTests
         // A context-typed callback would bypass the check above.
         var read = Assert.Single(typeof(EfReaderDatabase).GetMethods(Declared), x => x.Name == "ReadOnlyAsync");
         Assert.Equal(typeof(ReaderQueries), read.GetParameters()[0].ParameterType.GetGenericArguments()[0]);
+        // The one wider callback adds only the internal Recent Form reader (E1), never the context.
+        var wider = Assert.Single(typeof(EfReaderDatabase).GetMethods(Declared), x => x.Name == "ReadOnlyWithReaderAsync");
+        Assert.Equal([typeof(ReaderQueries), typeof(SportStats.Infrastructure.Persistence.Standings.EfRecentFormReader), typeof(CancellationToken)],
+            wider.GetParameters()[0].ParameterType.GetGenericArguments()[..3]);
     }
 }
 

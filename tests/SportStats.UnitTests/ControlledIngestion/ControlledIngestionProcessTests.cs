@@ -55,6 +55,7 @@ public sealed class ControlledIngestionProcessTests
     [InlineData("--preview")]
     [InlineData("--commit")]
     [InlineData("--lookup", "bootstrap")]
+    [InlineData("--lookup", "recent-form", "--state", "7f4b6c1e-1d1a-4e8f-9a33-2b7a1a6c9d01")]
     public async Task RefusesToStartWhenPgOptionsIsSet(params string[] args)
     {
         var variables = Variables();
@@ -77,6 +78,7 @@ public sealed class ControlledIngestionProcessTests
     [InlineData("--preview")]
     [InlineData("--commit")]
     [InlineData("--lookup", "bootstrap")]
+    [InlineData("--lookup", "recent-form", "--state", "7f4b6c1e-1d1a-4e8f-9a33-2b7a1a6c9d01")]
     public async Task AnUnreachableTargetFailsBeforeAnyRequestWithoutDetails(params string[] args)
     {
         var run = await RunAsync(Variables(), args);
