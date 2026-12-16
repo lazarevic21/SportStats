@@ -516,7 +516,7 @@ Each phase stops for the user's approval. The Tech Lead is the only writer of co
 | P5-3 | Commit-gap verification on `sportstats_commit_probe` with synthetic data; **single-shot** (see R10); dropping the probe database is a separate approval. Role: `sportstats_ingest` with the same per-database grants as on the trial database. The probe harness (a new fixture plus a test-only CommitUnknown seam) is P5-3 scope (P5-0 addendum). The reader has nothing on the probe database, so the post-commit lookup uses `sportstats_ingest` in a `READ ONLY` transaction (departure 1, P5-1 addendum) | Tech Lead writes the tests; user runs them | Yes, probe database only | No | Commit-probe category all pass; the four D-P5-5 cases recorded |
 | P5-4 | Tool code (with T1), the two production changes from D-P5-3, plus **I1** from D-P5-8 and the C1 regression tests; offline tests (fakes, no provider, no DB); review | Tech Lead (+ backend and security review) | No | No | Build 0/0; offline suite green; gates-unchanged tests pass; diff review |
 | P5-5 (done 2026-12-16) | Dry run: `--preview` captures 5 requests, plans the bootstrap, builds the coverage request, runs CoverageValidator in memory; no commit | User, in their terminal, with no PL match in play | No (read-only transactions) | Yes, 5 | Sanitized counts only, no team names and no payload: fixtures per provider status; SCHEDULED and POSTPONED with and without `utcDate`; duration presence (absent / null / REGULAR / other) per status; CANCELLED and SUSPENDED counts; bootstrap plan counts; coverage verdict. The last line is exactly one of `committed run would pass` or `committed run would stop: <reason codes>` |
-| P5-6 | The one committed run: bootstrap, then the state row, then the combined ingest, each with its typed confirmation | User, in their terminal | Yes, trial database | Yes, 5 | Tool outcome `Published`, generation 1, checkpoint ID, batch ID |
+| P5-6 (done 2026-12-16) | The one committed run: bootstrap, then the state row, then the combined ingest, each with its typed confirmation | User, in their terminal | Yes, trial database | Yes, 5 | Tool outcome `Published`, generation 1, checkpoint ID, batch ID |
 | P5-7 | Read-only verification from fresh sessions as `sportstats_trial_reader` | User runs it; Tech Lead prepares the read-only queries and contract | No (`BEGIN READ ONLY ... ROLLBACK`) | No | Every acceptance check below PASS |
 | P5-8 | Record the results and the remaining unverified list; update the delivery-plan status line | Tech Lead | No | No | Docs updated; commit on approval |
 
@@ -2914,7 +2914,7 @@ runs therefore did not repeat the exact fault of round 1. The protection against
 
 ## P5-6 runbook, 2026-12-16: the committed run (`--commit`)
 
-Status: written, **not approved and not run**. It writes real data to `sportstats_ingest_trial`, in three separate commits:
+Status: **approved and run once, 2026-12-16; passed** (record below). Do not run it again. It wrote real data to `sportstats_ingest_trial`, in three separate commits:
 
 | Commit | Writes |
 | --- | --- |
@@ -3330,3 +3330,287 @@ Runs that use the provider are at least 2 minutes apart, from the end of one to 
 - **A real lost response has never happened here.** P5-3 simulated one after a real commit, on the probe database. The recovery of C1 and C2 is tested offline only.
 - **The tool's texts are fixed**, so three of them mislead and are corrected above: the recovery line of `mappings_incomplete_after_bootstrap`, the `state: nothing
   written` line of a failed lookup, and "resume only with" after a published run. No code is changed for this now.
+
+## P5-6 record, 2026-12-16: passed, batch committed
+
+The user approved and ran the runbook above once, at HEAD `7fafb9de0ce9bdd8ff2bebc4d1531ccec9172cb2`. The Tech Lead read `.local/p5-6-commit-run.txt`
+(written 18:31 local time, 49 lines) and `.local/p5-6-lookup-precheck.txt`, and connected to nothing.
+
+**Result:** `Published`, batch committed at generation 1, `exit=0`. Every line matches sections 4 and 5 of the runbook, in order, with nothing extra or missing.
+
+| Step | Result |
+| --- | --- |
+| 2.1 reader login (pre-check) | all counts 0, `not committed (no identities)`, `exit=4`, as expected |
+| Capture | 5 times status 200; 105 to 747 ms each; **span 30.268 s** (Q2 (a) of P5-4; limit 300 s) |
+| Fixtures (both lists) | 380 fixtures, 20 teams; FINISHED 150, TIMED 230; all with `utcDate`; every duration REGULAR |
+| I1, list check, status check | all differences 0; finished 150 in both lists |
+| Prompt | phrase and one-time code accepted |
+| C1 | committed: 1 competition, 1 season, 20 teams, 20 season members, 380 matches, 402 mappings |
+| C2 | state row inserted, generation 0 |
+| C3 | capture age 54.805 s (limit 600 s); `Published`; generation 1 |
+
+**Handles** (P5-7 pins them):
+
+| Handle | Value |
+| --- | --- |
+| State | `3fbdfb47-3d7b-4939-97c2-1e3f9344defe` |
+| Batch | `de404943-6c93-47a7-91bf-37f3e2fdbb1a` |
+| Idempotency key | `p5-trial-20261216T173102-cde3abed` |
+| Request fingerprint | `4593d70617d52ccfc0fd25e2be91676d3f6e94c8e1e499bd4d33429e28337a20` |
+
+`leftover=0` after both credential blocks (user's report).
+
+**Not in the evidence.**
+- **The two lookups of step 7.1 have no output file.** Until they or P5-7 have run, the commit is known only from the tool's own output. They are the first
+  part of step 3 of the P5-7 runbook.
+- The checkpoint ID. The phase table names it as evidence, but the tool does not print it. P5-7 reads it from the database.
+- The outputs of section 1 (HEAD, build, clock, the match count on the day) and the restored sleep setting were not reported.
+
+**What this does not prove.** The contents of the database. That is P5-7.
+
+The P5-6 approval is used up. Any further `--commit` or `--ingest --commit` needs a new one.
+
+## P5-7 preparation, 2026-12-16: contract, reader check and review
+
+Nothing here has been run against a database. No provider request was made.
+
+| Acceptance check (section 6) | Done by |
+| --- | --- |
+| 1 to 5 | `docs/sql/p5-7-trial-verification-contract.sql`, new. One `SELECT`, 19 checks, SHA-256 `34d0f67bbea8ed25a90dfa8af2f67bfdd03acbd9f1f69f14bb2a7ddcb7b2c3ca` |
+| 6 | `--lookup recent-form --state <guid>`, a new read-only mode of the controlled ingestion tool (exception E1) |
+| 7 | the offline tests, rerun by the Tech Lead |
+| 8 | the P4-2 contract (its hash is unchanged); the live suite is optional |
+
+**The contract.**
+- It runs as `sportstats_trial_reader` and pins the four handles above and the counts 150 and 230.
+- It goes further than the counts in section 6. It compares all 380 versions and all 20 rows with the retained evidence, recomputes both digests, and refuses
+  any retained key or string that is not on a fixed list, so a name, a URL or a token would fail.
+- The reader has no grant on `football.teams` and `football.matches`. Those bootstrap rows are therefore checked only indirectly, through their mappings,
+  members and versions. Nothing in section 6 asks for more.
+
+**The reader check.**
+- It loads the checkpoint's 380 versions with its own queries, runs `RecentFormCalculator` on them, calls `ReadCoreAsync` in the same read-only
+  transaction, and compares every result of all 20 teams, order included.
+- `evaluatedAtUtc` is always the verification time plus 1 hour. That is inside the 24-hour window, so P5-7 can run after the window has passed and a repeat
+  gives the same answer.
+- `src/` is unchanged. `ReadAsync` stays closed, and the new mode needs the reader login and can only read.
+
+**Check 5 asks for something that is not stored (answered by the user, 2026-12-16).** Section 6 requires "the request paths" on the batch. The batch holds the
+endpoint label `competition-matches-season`, the query year 2026 and the profile `PL-2026-TOTAL-1`, but no request path; for the standings there is no endpoint label at all.
+The paths exist only in the code (`FootballDataClient`). This cannot be changed for this batch, because batches are immutable.
+- **Accepted for this batch:** the endpoint label, the query year and the profile take the place of the request paths.
+- The contract prints these three as an `INFO` row (21), not as a pass. The profile is also checked in row 17.
+- **Open decision, before the next ingestion: store the full request paths?** It would be a production change.
+- Also for information: the retained evidence includes the provider's server time, which comes from the HTTP `Date` header. It is capture metadata, not a stored header.
+
+**Offline verification.**
+- Release build: 0 warnings, 0 errors. UnitTests 2223 passed, IntegrationTests 447 passed, with every guarded variable unset. This is the run after the review fixes.
+- New tests cover the reader comparison (15 faults, each refused with its reason), the arguments, the tables each query reads, and what the contract assumes
+  about the retained evidence.
+- **The contract's SQL has never been executed.** The tests read its text only. A `psql` error, or one `FAIL` with an odd detail, may be a fault in the contract and not
+  in the data, as with P2-F1. Either way the rule is: stop and report.
+- The new reader queries have also never run on PostgreSQL. `ReadCoreAsync` itself has (Priority 4, synthetic data).
+
+**Independent review, 2026-12-16 (asked for by the user).** Two specialists, in parallel, read-only: no database, no provider request, no file changed.
+
+| Reviewer | Scope | Verdict |
+| --- | --- | --- |
+| `database-engineer` | the contract against the schema and the grants; the queries behind `--lookup recent-form` | no error found in any of the 19 checks; 1 major |
+| `security-engineer` | `--lookup recent-form`, the contract's output, the runbook | the tool is sound; 1 blocker and 1 major, both in the runbook |
+
+Confirmed by reading:
+- **Role and transaction:** `sportstats_trial_reader`, inside `BEGIN TRANSACTION READ ONLY ... ROLLBACK`. Row 1 checks both.
+- **Grants:** the contract reads exactly the 15 tables the reader may SELECT. The lookup reads a subset of them.
+- **The lookup** cannot be combined with a writing mode, uses only the reader connection, creates no provider client, and reaches neither `sportstats_test` nor the
+  probe. It prints no IDs, names, scores or credentials. (The checkpoint ID was removed from its output before the review.)
+
+Fixed:
+- **Blocker (a major in the database review): the pinned hash of the contract was stale**, because the file was edited after hashing. The pins are corrected, and a new test compares every
+  pin in this document with the file.
+- **Major: step 3 of the runbook had lost the safe-paste text**, and the `leftover` line stood in the same block as the password prompt, so a paste could have answered the
+  prompt. The text is back and the line has its own block.
+- Found by the Tech Lead: the new text test would have failed on a checkout with CRLF line endings. Fixed.
+
+Minors, listed and **not changed**:
+
+| # | Minor |
+| --- | --- |
+| 1 | No test proves that this mode reads the reader variable and not the ingest one. The code is correct (`Program.cs`) |
+| 2 | No test proves the order identity check, `READ ONLY`, query, rollback in `EfReaderDatabase`. The code is correct, and the role can only SELECT |
+| 3 | The leak tests for this mode are partly empty: no exact lines per fault, and no test of a refusal or a cancellation in this mode |
+| 4 | A failing cast in the contract would quote the stored value in the `psql` error. The evidence is already sanitized |
+| 5 | The host is not pinned: a server that imitates the names and the marker would pass. Older than this change; the runbook fixes `127.0.0.1:55432` |
+| 6 | The mode stays callable after P5-7, although E1 covers only P5-7. **To decide in P5-8:** remove it or keep it |
+| 7 | `gone=1` in the cleanup is also printed when the container is stopped |
+| 8 | There is no `.gitattributes`: a branch switch or a new checkout could write CRLF and break every pinned hash. So switch no branch before the run |
+| 9 | The detail text of a row describes the expected state, even when the row says FAIL. Read the status column |
+| 10 | The output files are appended to, so a repeat adds to the earlier output |
+| 11 | `PointsAuthority` is a constant in the code, not stored data. The offline tests cover it, not the contract |
+
+Not verified by either review: any execution on PostgreSQL, and the live schema and grants (read from the scripts and records only).
+
+## P5-7 runbook, 2026-12-16: read-only verification
+
+Status: written, **not approved and not run**. Every step only reads the databases; step 2 also puts two files in a temporary folder of the container. There is no provider request, so there is no quiet window and no 2-minute rule.
+
+You run it in one normal PowerShell window, from the worktree root (`.local/complete-standings`).
+
+**What the P5-7 approval covers:** the commands in this runbook, including repeats of steps 2 and 3 exactly as written. It includes the one use of
+`ReadCoreAsync` on real data (E1).
+
+**Stop rule for every step:** any output that differs from the expected output means stop. Do not change or repair anything. Run the cleanup of that step, then
+paste what you see, with your user name and home path replaced by `<home>`.
+
+### 1. Preconditions
+
+```powershell
+git rev-parse HEAD
+git log -1 --format=%s
+git status --short
+git diff --quiet HEAD~1 -- . ':(exclude)docs'; "code-unchanged=$LASTEXITCODE"
+docker inspect -f '{{.State.Running}}' sportstats-pg-test
+dotnet build tools/SportStats.ControlledIngestion/SportStats.ControlledIngestion.csproj -c Release
+"leftover=$(@(Get-ChildItem Env: | Where-Object Name -match '^(SPORTSTATS_|FootballData|PG)').Count)"
+```
+
+Expected, in this order:
+- the full HEAD hash that the Tech Lead gives you after the commit;
+- `docs(recent-form): record P5-6 result and add P5-7 runbook`;
+- nothing from `git status --short`;
+- `code-unchanged=0`;
+- `true`;
+- `Build succeeded.`, `0 Warning(s)`, `0 Error(s)`;
+- `leftover=0`.
+
+### 2. The contract (checks 1 to 5)
+
+No password is needed: inside the container the reader logs in without one (R12).
+
+**2.1 Copy both contracts and check their hashes** (the second one is for step 4):
+
+```powershell
+$files = [ordered]@{
+  'p5-7-trial-verification-contract.sql' = '34d0f67bbea8ed25a90dfa8af2f67bfdd03acbd9f1f69f14bb2a7ddcb7b2c3ca'
+  'postgres-test-app-canonical-grants-contract.sql' = '293a9363ad1f220ee53159afb98464e7cebf25e4eecfed3a0c7a03ac1e81056b'
+}
+docker exec sportstats-pg-test mkdir -p /tmp/p5
+foreach ($n in $files.Keys) {
+    $h = $files[$n]
+    (Get-FileHash -LiteralPath "docs\sql\$n" -Algorithm SHA256).Hash.ToLowerInvariant() -eq $h
+    docker cp "docs\sql\$n" "sportstats-pg-test:/tmp/p5/$n"
+    docker exec sportstats-pg-test sh -c "echo '$h  /tmp/p5/$n' | sha256sum -c -"
+}
+```
+
+Expected: twice `True` and `/tmp/p5/<name>: OK`. `docker cp` may also print a line about the copy. `False` means stop.
+
+**2.2 Run it twice.** Each run is a new session, so the second one is the repeat after a reconnect.
+
+```powershell
+foreach ($run in 1, 2) {
+    "run=$run" | Tee-Object -FilePath .local/p5-7-contract.txt -Append
+    docker exec -i sportstats-pg-test psql -U sportstats_trial_reader -d sportstats_ingest_trial -X -q -t -A -F '|' -v ON_ERROR_STOP=1 -c 'BEGIN TRANSACTION READ ONLY' -c 'SET LOCAL search_path = pg_catalog' -c 'SET LOCAL standard_conforming_strings = on' -c "SET LOCAL lock_timeout = '5s'" -c "SET LOCAL statement_timeout = '60s'" -f /tmp/p5/p5-7-trial-verification-contract.sql -c 'ROLLBACK' | Tee-Object -FilePath .local/p5-7-contract.txt -Append
+    "exit=$LASTEXITCODE" | Tee-Object -FilePath .local/p5-7-contract.txt -Append
+}
+```
+
+Expected, the same in both runs:
+- rows `1|` to `19|`, each with `|PASS|`;
+- `4|one_checkpoint|...` with the checkpoint ID;
+- `13|status_counts|...` with `SCHEDULED 0, TIMED 230, POSTPONED 0, FINISHED 150, total 380`;
+- `20|possible_points_adjustments|INFO|0 teams with points <> 3W+D`. Another number is **not** a stop: it lists team IDs whose points the provider
+  may have adjusted;
+- `21|request_origin|INFO|...` with the endpoint label, the query year and the profile;
+- `99|OVERALL|PASS|...` and `exit=0`.
+
+### 3. The lookups and the reader check (check 6)
+
+One password prompt, four read-only commands: the two lookups still open from P5-6 step 7.1, then the reader check twice. Each command is its own session.
+
+```powershell
+try {
+    $secret = Read-Host -AsSecureString 'sportstats_trial_reader password'
+    $plain = [System.Net.NetworkCredential]::new('', $secret).Password
+    $env:SPORTSTATS_TRIAL_READER_CONNECTION_STRING = "Host=127.0.0.1;Port=55432;Database=sportstats_ingest_trial;Username=sportstats_trial_reader;Pooling=false;Enlist=false;Password='" + ($plain -replace "'", "''") + "'"
+    Remove-Variable plain, secret
+    $state = '3fbdfb47-3d7b-4939-97c2-1e3f9344defe'
+    $runs = @(
+        @('--lookup', 'batch', '--state', $state, '--key', 'p5-trial-20261216T173102-cde3abed', '--fingerprint', '4593d70617d52ccfc0fd25e2be91676d3f6e94c8e1e499bd4d33429e28337a20'),
+        @('--lookup', 'bootstrap'),
+        @('--lookup', 'recent-form', '--state', $state),
+        @('--lookup', 'recent-form', '--state', $state)
+    )
+    foreach ($arguments in $runs) {
+        dotnet tools/SportStats.ControlledIngestion/bin/Release/net10.0/SportStats.ControlledIngestion.dll @arguments | Tee-Object -FilePath .local/p5-7-lookups.txt -Append
+        "exit=$LASTEXITCODE" | Tee-Object -FilePath .local/p5-7-lookups.txt -Append
+    }
+} finally {
+    # Runs even after Ctrl+C or an error: no password stays in the session.
+    Remove-Item Env:SPORTSTATS_TRIAL_READER_CONNECTION_STRING -ErrorAction SilentlyContinue
+    Remove-Variable plain, secret -ErrorAction SilentlyContinue
+}
+```
+
+- Paste the whole block at once, then press Enter until the `Read-Host` prompt appears. Type the password only there.
+- **Never type the password at the normal `PS>` prompt.** If no prompt appears, or all four commands fail, stop.
+
+After the four commands, in a separate paste:
+
+```powershell
+"leftover=$(@(Get-ChildItem Env: | Where-Object Name -match '^(SPORTSTATS_|FootballData|PG)').Count)"
+```
+
+Expected from the four commands (the last block appears twice, identical):
+
+```text
+mode: lookup batch (read-only, sportstats_trial_reader)
+batches found: 1
+lookup batch: committed (generation 1, outcome Published); verify it in P5-7
+exit=0
+mode: lookup bootstrap (read-only, sportstats_trial_reader)
+bootstrap identities: competitions 1, seasons 1, teams 20, season teams 20, matches 380, state rows 1
+lookup bootstrap: committed (all identities present); resume only with --ingest --commit, after a new approval
+exit=0
+mode: lookup recent form (read-only, sportstats_trial_reader, exception E1)
+checkpoint: found, window <start> to <start + 24 h>
+policy: p5-trial-1, observation-as-of; evaluated at <start + 1 h>
+versions: 380, finished 150; teams 20
+calculator: succeeded; teams 20, results 100
+reader: coverage verified yes; teams 20, results 100
+comparison: teams 20, different 0
+lookup recent form: equal
+exit=0
+```
+
+Then, from the separate line, `leftover=0`.
+- **Ignore the words "resume only with --ingest --commit".** The text is fixed; there is nothing to resume.
+- The window must be the one in row 16 of the contract. The command prints no IDs.
+- Results are 100 because every team has played 15 matches, so each has five.
+- A failed command prints `state: nothing written`, which is true here: no command in this runbook writes.
+
+### 4. `sportstats_test` is untouched (check 8)
+
+```powershell
+docker exec -i sportstats-pg-test psql -U sportstats_test -d sportstats_test -X -q -t -A -F '|' -v ON_ERROR_STOP=1 -c 'BEGIN TRANSACTION READ ONLY' -c 'SET LOCAL search_path = pg_catalog' -c 'SET LOCAL standard_conforming_strings = on' -c "SET LOCAL lock_timeout = '5s'" -c "SET LOCAL statement_timeout = '60s'" -f /tmp/p5/postgres-test-app-canonical-grants-contract.sql -c 'ROLLBACK' | Tee-Object -FilePath .local/p5-7-p4-2-contract.txt
+"exit=$LASTEXITCODE" | Tee-Object -FilePath .local/p5-7-p4-2-contract.txt -Append
+```
+
+Expected: rows `1|` to `14|` with `|t|`, then `99|OVERALL|t|...`, then `exit=0`. This contract prints `t` instead of `PASS`.
+
+**Optional:** the live suite, exactly as in step 9.2 of `docs/recent-form-priority-5-p5-2-runbook.md`. Expected: 102 passed, 0 failed.
+
+### 5. Cleanup, also after a stop
+
+```powershell
+docker exec sportstats-pg-test sh -c "rm -f /tmp/p5/*.sql && rmdir /tmp/p5"
+docker exec sportstats-pg-test test -e /tmp/p5
+"gone=$LASTEXITCODE"
+```
+
+Expected: `gone=1`, which means the folder no longer exists.
+
+Then tell the Tech Lead that the three files are ready: `.local/p5-7-contract.txt`, `.local/p5-7-lookups.txt`, `.local/p5-7-p4-2-contract.txt`.
+
+### 6. What the Tech Lead does then
+
+Reads the three files line by line, reruns the offline tests for check 7, and writes the P5-7 record for your approval. P5-8 follows.
