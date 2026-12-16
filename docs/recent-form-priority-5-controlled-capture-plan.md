@@ -2674,8 +2674,8 @@ requests); D, an offline rehearsal. **D is chosen. B stays an option for later.*
 
 ## P5-6 preparation, 2026-12-16: offline prompt rehearsal (option D)
 
-Status: **round 1 failed in case e (2026-12-16). The tool is fixed; round 2 is not run yet.** P5-6 does not start before round 2 has passed
-and its result is recorded here.
+Status: **passed in round 2 (2026-12-16).** Round 1 failed in case e, and the tool was fixed. The results of both rounds are below. P5-6 still needs its own
+approval.
 
 **Does the prompt end with a newline? Yes.** `ControlledIngestionRunner.ConfirmAsync` prints it with `report.Line`, which is
 `WriteLine`. So it passes through `| Tee-Object` at once, and no tool fix is needed. A test now keeps it that way.
@@ -2833,7 +2833,7 @@ Type COMMIT PL 2026 TRIAL 4821 to confirm this invocation's writes:
 - `dotnet test ... --filter "Category!=PostgreSQLLive&Category!=PostgreSQLCommitProbe"`: UnitTests 2191 passed (10 new), IntegrationTests 447 passed.
 - `git diff --check`: clean. `git diff HEAD -- src`: empty. No independent review.
 
-### Runbook for the user, round 2
+### Runbook for the user, round 2 (used at `6f8c9d9`)
 
 Cases a, b and e again, because the prompt changed, and a new case f for the frozen window. Cases c and d do not depend on the phrase and are not repeated. No credentials, no
 provider, no database. About 4 minutes, in the same kind of window as in round 1, from the worktree root.
@@ -2892,9 +2892,25 @@ Type COMMIT PL 2026 TRIAL <4 digits> to confirm this invocation's writes:
 **5. Report.** For each case: was the prompt visible before you answered? For e and f: did the title show "Select", and did you see the pasted text? The Tech Lead then
 reads the files and records the result.
 
-### Result of round 2
+### Result of round 2, 2026-12-16: passed
 
-Not run yet.
+The user ran the four cases once each at HEAD `6f8c9d9`. The Tech Lead read the four files `.local/p5-6-prompt-rehearsal-2-*.txt`. The lines before the prompt are identical in all
+four, and identical to round 1 case b, except for the request times and the capture span. The user saw the prompt with its code before answering in a and b.
+
+| Case | Code in the prompt | What the user did | Result |
+| --- | --- | --- | --- |
+| a. Right answer | 5516 | typed the phrase with the code | three fake writes in order, `Published`, `exit=0` |
+| b. No code | 1623 | typed the phrase without the code | refused, no fake write, `exit=2` |
+| e. Pasted early | 2147 | clicked into the window, pasted during the silence, pressed only Enter | refused, no fake write, `exit=2`. The input line was empty |
+| f. Frozen window | 9500 | clicked after `path:`, waited 40 s, pressed Ctrl+V, pressed only Enter | refused, no fake write, `exit=2`. The input line was empty |
+
+**Window title.** For both e and f, the user did not notice whether the title showed "Select". So it is not known whether the window froze.
+
+**What e and f show, and what they do not.** The input line was empty at the prompt in both. So the pasted phrase did not reach the answer this time, and the empty answer was refused. These two
+runs therefore did not repeat the exact fault of round 1. The protection against it rests on two other results:
+- case b: the phrase without the code is refused in the user's own console, and a late paste gives the tool that same answer;
+- the Tech Lead's replay of the failing sequence in a real conhost window, also refused.
+
 
 ## P5-6 runbook, 2026-12-16: the committed run (`--commit`)
 
@@ -2926,15 +2942,15 @@ git rev-parse HEAD
 git log -1 --format=%s
 git rev-parse HEAD~1
 git status --short
-git diff --quiet <HASH OF THE PROMPT FIX> -- . ':(exclude)docs'; "code-unchanged=$LASTEXITCODE"
+git diff --quiet 6f8c9d9eaa9b42c0a4d8c641e7088fe275678523 -- . ':(exclude)docs'; "code-unchanged=$LASTEXITCODE"
 Test-Path .local\p5-6-commit-run.txt
 dotnet build tools/SportStats.ControlledIngestion/SportStats.ControlledIngestion.csproj -c Release
 ```
 
 Expected, in this order:
 - The full HEAD hash that the Tech Lead gives you after the commit. This file cannot contain its own commit hash.
-- The subject and the parent hash of that commit. **These two and `<HASH OF THE PROMPT FIX>` are filled in here when the result of round 2 is
-  recorded.** Until then, this step cannot pass.
+- `docs(recent-form): record prompt rehearsal and finalize P5-6 runbook`.
+- `6f8c9d9eaa9b42c0a4d8c641e7088fe275678523` (the commit "fix(ingestion): require a one-time code in the commit prompt").
 - `git status --short` prints nothing.
 - `code-unchanged=0`: the code is exactly the code that passed round 2 of the prompt rehearsal. Against attempt 3 (`1ecfd33`), `src/` is unchanged and
   `tools/` differs only by the code in the prompt.
