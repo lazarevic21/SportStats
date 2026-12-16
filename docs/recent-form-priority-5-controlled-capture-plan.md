@@ -515,7 +515,7 @@ Each phase stops for the user's approval. The Tech Lead is the only writer of co
 | P5-2 | Create both databases, migrate them, seed football, provision the roles; user sets the passwords with `\password`; run the contracts read-only | User, in their terminal; create, migrate and seed are separate approvals per database, roles one more. Run by `docs/recent-form-priority-5-p5-2-runbook.md` (steps 0-9, P5-1 addendum): a missing `postgres` database stops P5-2 at step 0 (O3); a create script that fails after `CREATE DATABASE`, or a failed migration, stops all work on that database, and drop and recreate need separate approvals (O4) | Yes (DDL, seed and grants only) | No | Contracts PASS; history 5, head matches, on both databases; contract 14 and the P4-2 contract still PASS on `sportstats_test`; the live suite still 102/102 |
 | P5-3 | Commit-gap verification on `sportstats_commit_probe` with synthetic data; **single-shot** (see R10); dropping the probe database is a separate approval. Role: `sportstats_ingest` with the same per-database grants as on the trial database. The probe harness (a new fixture plus a test-only CommitUnknown seam) is P5-3 scope (P5-0 addendum). The reader has nothing on the probe database, so the post-commit lookup uses `sportstats_ingest` in a `READ ONLY` transaction (departure 1, P5-1 addendum) | Tech Lead writes the tests; user runs them | Yes, probe database only | No | Commit-probe category all pass; the four D-P5-5 cases recorded |
 | P5-4 | Tool code (with T1), the two production changes from D-P5-3, plus **I1** from D-P5-8 and the C1 regression tests; offline tests (fakes, no provider, no DB); review | Tech Lead (+ backend and security review) | No | No | Build 0/0; offline suite green; gates-unchanged tests pass; diff review |
-| P5-5 | Dry run: `--preview` captures 5 requests, plans the bootstrap, builds the coverage request, runs CoverageValidator in memory; no commit | User, in their terminal, with no PL match in play | No (read-only transactions) | Yes, 5 | Sanitized counts only, no team names and no payload: fixtures per provider status; SCHEDULED and POSTPONED with and without `utcDate`; duration presence (absent / null / REGULAR / other) per status; CANCELLED and SUSPENDED counts; bootstrap plan counts; coverage verdict. The last line is exactly one of `committed run would pass` or `committed run would stop: <reason codes>` |
+| P5-5 (done 2026-12-16) | Dry run: `--preview` captures 5 requests, plans the bootstrap, builds the coverage request, runs CoverageValidator in memory; no commit | User, in their terminal, with no PL match in play | No (read-only transactions) | Yes, 5 | Sanitized counts only, no team names and no payload: fixtures per provider status; SCHEDULED and POSTPONED with and without `utcDate`; duration presence (absent / null / REGULAR / other) per status; CANCELLED and SUSPENDED counts; bootstrap plan counts; coverage verdict. The last line is exactly one of `committed run would pass` or `committed run would stop: <reason codes>` |
 | P5-6 | The one committed run: bootstrap, then the state row, then the combined ingest, each with its typed confirmation | User, in their terminal | Yes, trial database | Yes, 5 | Tool outcome `Published`, generation 1, checkpoint ID, batch ID |
 | P5-7 | Read-only verification from fresh sessions as `sportstats_trial_reader` | User runs it; Tech Lead prepares the read-only queries and contract | No (`BEGIN READ ONLY ... ROLLBACK`) | No | Every acceptance check below PASS |
 | P5-8 | Record the results and the remaining unverified list; update the delivery-plan status line | Tech Lead | No | No | Docs updated; commit on approval |
@@ -2286,6 +2286,8 @@ for IDs printed on a *passing* run). The fixes of this table were checked by the
 
 ## Proposal, 2026-12-16: build the bootstrap from request 5 (not implemented)
 
+**Status, 2026-12-16: not needed.** Requests 3 and 5 agreed in attempt 3, so the current design stays (record below).
+
 Asked by the user, who decides after attempt 3. Reason: request 3 can lag behind request 5 even in a quiet window, and then every
 run stops with `bootstrap_status_mismatch`.
 
@@ -2324,10 +2326,39 @@ the same parsers on the C3 side. Its full I1 result is not proven until a run do
 proceeds with the current design. If they differ again, the bootstrap is built from request 5 only (form A), as a separate change with its own
 approval. The three open minor findings stay recorded for later.
 
+## P5-5 record, attempt 3, 2026-12-16: passed, P5-5 done
+
+The user approved and ran the runbook at HEAD `cb88dbc`. The Tech Lead read `.local/p5-5-dry-run-3.txt` (written 17:24 local time)
+and connected to nothing.
+
+**Result:** `committed run would pass`, `writes: none (dry run)`, `exit=0`. Every line matches section 4 of the runbook.
+
+| Step | Result |
+| --- | --- |
+| 1.1 (user's report) | HEAD `cb88dbc...` and its subject, `1ecfd33...`, empty status, `code-unchanged=0`, `False`, build succeeded |
+| 1.2 to 1.4 (user's report) | `true`, `True`; clock offset about +0.35 s in three samples; `leftover=0` |
+| 1.5 (user's count) | 150 matches played: 15 complete rounds. Last match Monday 14 December, Hull City v Tottenham. Next match Saturday 19 December, 12:30 GMT |
+| Scope | empty, full path |
+| Capture | 5 times status 200; 94 to 731 ms each; span 30.114 s |
+| Fixtures (both lists) | 380 fixtures, 20 teams; FINISHED 150, TIMED 230; all with `utcDate`; every duration REGULAR |
+| I1 and list check | 20 teams, 380 matches; all differences 0 |
+| **Status check** | `different status 0, different score 0; finished bootstrap 150, season 150`, equal to the user's count |
+| Bootstrap preview | 1, 1, 20, 380, 20 and 402 to create; no conflict |
+| Rehearsal | `Published, reached commit yes` (in memory) |
+
+**Decision (the user's rule of 2026-12-16).** Requests 3 and 5 agree, so the current design stays and the bootstrap is still built from
+requests 1 to 3. The fallback (form A) is not needed. **P5-5 is done.**
+
+**What this does not prove.**
+- Request 3 can lag again. Then P5-6 stops with `bootstrap_status_mismatch` before the prompt, with nothing written.
+- C1, C2 and C3 have not run on the trial database. Their grants, locks and commits are first used there in P5-6.
+- No SCHEDULED or POSTPONED fixture existed, so their `utcDate` and duration stay unverified (R1).
+- The typed prompt has never been used in a real terminal. The offline rehearsal (option D) is still not started.
+
 ## P5-5 runbook, 2026-12-15: dry run (`--preview`), attempt 3
 
-Status: attempts 1 and 2 were run (records above). This version is for attempt 3, which is not run yet and needs its own
-approval. Its purpose is to see whether requests 3 and 5 agree. You run it once, in one Windows PowerShell session, from the worktree root
+Status: **done.** Attempt 3 passed on 2026-12-16 (record above). The text below is kept as it was used; do not run it again
+without a new approval. Its purpose was to see whether requests 3 and 5 agree. You run it once, in one Windows PowerShell session, from the worktree root
 (`.local/complete-standings`). Nobody else runs anything. `--preview` writes nothing to the database. It makes
 5 provider requests.
 
@@ -2638,3 +2669,418 @@ requests); D, an offline rehearsal. **D is chosen. B stays an option for later.*
   - The Ctrl+C handler is in the tool's `Program.cs`, not in the runner. The rehearsal must share it (a small tool change)
     or copy it, and a copy proves less.
 - It is run both with and without `| Tee-Object`, because the real runs use it.
+
+## P5-6 runbook, 2026-12-16: the committed run (`--commit`)
+
+Status: written, **not approved and not run**. It writes real data to `sportstats_ingest_trial`, in three separate commits:
+
+| Commit | Writes |
+| --- | --- |
+| C1 | the bootstrap: 1 competition, 1 season, 20 teams, 20 season members, 380 matches, 402 provider mappings |
+| C2 | one state row at generation 0 |
+| C3 | the batch: 380 match versions, the standings snapshot with 20 rows, the checkpoint; the state row moves to generation 1 |
+
+You run it once, in one Windows PowerShell window, from the worktree root (`.local/complete-standings`). Nobody else runs anything.
+It makes 5 provider requests.
+
+**What the P5-6 approval covers:** one `--commit` run and the read-only `--lookup` commands in this runbook. It does not cover a
+second `--commit` or any `--ingest --commit`. Each of those needs its own approval.
+
+**Stop rule for every step:** any output that differs from the expected output means stop. Do not retry and do not try to fix
+it. Paste what you see, with your user name and home path replaced by `<home>`. Nothing here deletes or undoes rows.
+
+### 1. Preconditions (no credentials yet)
+
+**1.1 Code and build.**
+
+```powershell
+git rev-parse HEAD
+git log -1 --format=%s
+git rev-parse HEAD~1
+git status --short
+git diff --quiet 1ecfd3360c30155c1c35bc7abe6cb285a22866ab -- . ':(exclude)docs'; "code-unchanged=$LASTEXITCODE"
+Test-Path .local\p5-6-commit-run.txt
+dotnet build tools/SportStats.ControlledIngestion/SportStats.ControlledIngestion.csproj -c Release
+```
+
+Expected, in this order:
+- The full HEAD hash that the Tech Lead gives you after the commit. This file cannot contain its own commit hash.
+- `docs(recent-form): record P5-5 attempt 3 and add P5-6 runbook`.
+- `cb88dbcd45b330a9c19aa60c91605367030d8e92`.
+- `git status --short` prints nothing.
+- `code-unchanged=0`: the code is exactly the code that passed attempt 3 (`1ecfd33`).
+- `False`: the committed run has no capture file yet. `True` means it was already started, so stop.
+- `Build succeeded.`, `0 Warning(s)`, `0 Error(s)`.
+
+If anything is committed after this runbook, the first three values change. Then ask the Tech Lead for the new ones first.
+
+**1.2 Container.**
+
+```powershell
+docker inspect -f '{{.State.Running}}' sportstats-pg-test
+(Test-NetConnection 127.0.0.1 -Port 55432 -WarningAction SilentlyContinue).TcpTestSucceeded
+```
+
+Expected: `true`, then `True`. Do not stop or restart Docker until section 7 is finished.
+
+**1.3 Windows clock.**
+
+```powershell
+w32tm /stripchart /computer:time.windows.com /samples:3 /dataonly
+```
+
+Expected: three samples, every offset between -1 and +1 second. `error:` means stop. Do not change the clock during the run.
+
+**1.4 No leftover variables.** Names only, never values:
+
+```powershell
+@(Get-ChildItem Env: | Where-Object Name -match '^(SPORTSTATS_|FootballData|PG)').Name
+"leftover=$(@(Get-ChildItem Env: | Where-Object Name -match '^(SPORTSTATS_|FootballData|PG)').Count)"
+```
+
+Expected: only `leftover=0`. Otherwise open a new window and start again from 1.1.
+
+**1.5 Quiet window and your match count.**
+
+```powershell
+(Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm')
+```
+
+- This prints the time in UTC, which equals GMT in December.
+- Go only if the last match ended at least 6 hours ago and the next one starts in 2 hours or more.
+- The last match was Monday 14 December. The next one is Saturday 19 December, 12:30 GMT. So the run must **start before about
+  10:30 GMT on Saturday 19 December** (11:30 your local time, GMT+1).
+- Open `https://www.premierleague.com/matches` again on the day, because a fixture can be moved. Count the matches played and
+  write the number down. **It must still be 150.** If it is not, this runbook's counts are out of date, so stop.
+- If you miss the window, do not run. The Tech Lead updates the counts for the next window first.
+
+**1.6 The PC stays awake.** If it sleeps before your answer, the capture becomes too old. If it sleeps during C1 or C3, the response can be lost.
+- Plug the PC in. On a laptop, leave the lid open.
+- Settings > System > Power & sleep > "When plugged in, PC goes to sleep after": **Never**. Note the old value.
+- Check that Windows Update is not waiting to restart.
+
+```powershell
+powercfg /query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE
+```
+
+Expected: `Current AC Power Setting Index: 0x00000000`, which means never (the `DC` line is for battery). This command only reads.
+Put the old value back after section 7.
+
+**1.7 The account is free.** No other program or person uses the football-data.org token, and its last use ended at least 2 minutes
+ago.
+
+**1.8 The right window.** Use a normal PowerShell window, not PowerShell ISE. The tool refuses a prompt without a real console.
+
+### 2. Credentials
+
+| Credential | Variable | Used by |
+| --- | --- | --- |
+| football-data.org token | `FootballData__ApiToken` | section 3 |
+| `sportstats_ingest` password | `SPORTSTATS_INGEST_CONNECTION_STRING` | section 3 |
+| `sportstats_trial_reader` password | `SPORTSTATS_TRIAL_READER_CONNECTION_STRING` | the lookup block only: 2.1, recovery, section 7 |
+
+- **Have all three ready before you start.** After a lost response, the reader password is what tells you what happened.
+- The committed run never reads the reader password, so it is not set there.
+- Every value is typed at a hidden `Read-Host` prompt inside `try { }` and removed in `finally { }`. **Never type one at the normal
+  `PS>` prompt.**
+
+**2.1 Prove the recovery path first.** No run so far has used the reader login through the tool. This read-only check proves it while the database is still
+empty. It makes no provider request. First choose the lookup:
+
+```powershell
+$lookup = @('--lookup', 'bootstrap'); $lookupFile = '.local/p5-6-lookup-precheck.txt'
+```
+
+Then paste the **lookup block** at once, and press Enter until the prompt appears:
+
+```powershell
+try {
+    if ($lookup.Count -lt 2 -or $lookup[0] -ne '--lookup') { throw 'STOP: no lookup is chosen.' }
+    $secret = Read-Host -AsSecureString 'sportstats_trial_reader password'
+    $plain = [System.Net.NetworkCredential]::new('', $secret).Password
+    $env:SPORTSTATS_TRIAL_READER_CONNECTION_STRING = "Host=127.0.0.1;Port=55432;Database=sportstats_ingest_trial;Username=sportstats_trial_reader;Pooling=false;Enlist=false;Password='" + ($plain -replace "'", "''") + "'"
+    Remove-Variable plain, secret
+    dotnet tools/SportStats.ControlledIngestion/bin/Release/net10.0/SportStats.ControlledIngestion.dll @lookup | Tee-Object -FilePath $lookupFile -Append
+    "exit=$LASTEXITCODE" | Tee-Object -FilePath $lookupFile -Append
+} finally {
+    # Runs even after Ctrl+C or an error: no password stays in the session.
+    Remove-Item Env:SPORTSTATS_TRIAL_READER_CONNECTION_STRING -ErrorAction SilentlyContinue
+    Remove-Variable plain, secret -ErrorAction SilentlyContinue
+}
+```
+
+Expected:
+
+```text
+mode: lookup bootstrap (read-only, sportstats_trial_reader)
+bootstrap identities: competitions 0, seasons 0, teams 0, season teams 0, matches 0, state rows 0
+lookup bootstrap: not committed (no identities); a new --commit needs a new approval
+exit=4
+```
+
+`exit=4` is correct here: it means "not committed". Anything else: stop, and do not start section 3. Then run 1.4 again: `leftover=0`.
+
+### 3. The run
+
+Read sections 4 and 5 **before** you paste this. You have 120 seconds at the prompt.
+
+```powershell
+try {
+    if (Test-Path .local/p5-6-commit-run.txt) { throw 'STOP: .local/p5-6-commit-run.txt already exists. The run was already started.' }
+    $secret = Read-Host -AsSecureString 'football-data.org API token'
+    $env:FootballData__ApiToken = [System.Net.NetworkCredential]::new('', $secret).Password
+    $secret = Read-Host -AsSecureString 'sportstats_ingest password'
+    $plain = [System.Net.NetworkCredential]::new('', $secret).Password
+    $env:SPORTSTATS_INGEST_CONNECTION_STRING = "Host=127.0.0.1;Port=55432;Database=sportstats_ingest_trial;Username=sportstats_ingest;Pooling=false;Enlist=false;Password='" + ($plain -replace "'", "''") + "'"
+    Remove-Variable plain, secret
+    dotnet tools/SportStats.ControlledIngestion/bin/Release/net10.0/SportStats.ControlledIngestion.dll --commit | Tee-Object -FilePath .local/p5-6-commit-run.txt
+    "exit=$LASTEXITCODE" | Tee-Object -FilePath .local/p5-6-commit-run.txt -Append
+} finally {
+    # Runs even after Ctrl+C or an error: no token and no password stay in the session.
+    Remove-Item Env:FootballData__ApiToken, Env:SPORTSTATS_INGEST_CONNECTION_STRING -ErrorAction SilentlyContinue
+    Remove-Variable plain, secret -ErrorAction SilentlyContinue
+}
+```
+
+- Paste the whole block at once, then press Enter until the first `Read-Host` prompt appears.
+- After the `path:` line nothing is printed for about 30 seconds. Do not press anything.
+- Then all the lines up to the prompt appear almost together.
+- **After you have typed the phrase, never press Ctrl+C and never close the window** until `exit=` appears. A lock may be waited for up to 15 s.
+- The phrase you type is not in the file. That is normal.
+
+Afterwards:
+
+```powershell
+"leftover=$(@(Get-ChildItem Env: | Where-Object Name -match '^(SPORTSTATS_|FootballData|PG)').Count)"
+Get-Content -Raw .local\p5-6-commit-run.txt | Set-Clipboard
+```
+
+Expected: `leftover=0`. Then paste. Leave the window open until the Tech Lead has read the file.
+
+### 4. Expected output up to the prompt, and the phrase
+
+`<n>` is any number. **Bold** rows are the ones to check at the prompt.
+
+| # | Line | What must be true |
+| --- | --- | --- |
+| 1 | `mode: commit (writes only after the typed phrase)` | exact |
+| 2 | `target: sportstats_ingest_trial as sportstats_ingest (identity and marker verified)` | exact |
+| **3** | `scope: competition mappings 0, season mappings 0, team mappings 0 (in season 0), match mappings 0 (in season 0), state rows 0` | all zero |
+| 4 | `path: full (bootstrap, state row, combined session)` | exact |
+| 5-9 | `request 1 /v4/competitions/PL: status 200, <n> bytes, <n> ms`, then 2 (`/teams`), 3 (`/matches`), 4 (`/standings?season=2026`), 5 (`/matches?season=2026`) | status 200 on all five |
+| 10 | `capture span: <n> s (limit 300.000 s)` | 28.000 to 300.000 |
+| **11** | `season matches: fixtures 380, teams 20, finished 150` | exact; 150 is your count |
+| 12 | `season matches status FINISHED: 150 (with utcDate 150, without 0)` and one line for each other status | the other statuses (`TIMED`, `SCHEDULED`, `POSTPONED`) add up to 230; `without 0` on each |
+| 13 | `season matches durations <STATUS>: REGULAR <n>, absent <n>, null <n>` | `FINISHED` has `REGULAR 150, absent 0, null 0`; no `other` |
+| 14 | `bootstrap matches: fixtures 380, teams 20, finished 150`, then its status and durations lines | the same as 11 to 13 |
+| 15 | `bootstrap validation (I1): teams 20, matches 380` | exact |
+| 16 | `bootstrap list check fixtures: bootstrap 380, season 380 (expected 380), missing 0, extra 0, repeated or unreadable 0, different teams or season 0` | exact |
+| 17 | `bootstrap list check teams in fixtures: bootstrap 20, season 20 (expected 20), missing 0, extra 0` | exact |
+| 18 | `bootstrap list check team list: bootstrap 20, season 20 (expected 20), missing 0, extra 0` | exact |
+| 19 | `bootstrap list check season and competition: different standings season 0, different competition 0` | exact |
+| **20** | `bootstrap status check: different status 0, different score 0; finished bootstrap 150, season 150` | exact |
+| **21** | `bootstrap preview Competitions: created 1, existing 0, rejected 0, conflicted 0` | exact |
+| **22-26** | the same line for `Seasons` 1, `Teams` 20, `Matches` 380, `Memberships` 20, `Mappings` 402 | these numbers for `created`; the other three are 0 |
+| **27** | `rehearsal (in memory, no database): Published, reached commit yes` | exact |
+| **28** | `Type COMMIT PL 2026 TRIAL to confirm this invocation's writes:` | exact |
+
+**This is the manifest: rows 3 to 27. Nothing is written yet.** The tool prints counts only. It does not print the manifest digest that
+D-P5-4 mentions, so your approval is based on the counts.
+
+**Check before you type anything** (120 seconds):
+1. scope: all zero;
+2. finished: **150** in both lists, equal to your count from 1.5;
+3. status check: both differences 0;
+4. preview: 1, 1, 20, 380, 20, 402, and no `existing`, `rejected` or `conflicted` above 0;
+5. rehearsal: `Published, reached commit yes`.
+
+The tool stops by itself when most of these are wrong. It **cannot** know your match count, so check 2 is only yours.
+
+**If all five are right, type exactly this and press Enter:**
+
+```text
+COMMIT PL 2026 TRIAL
+```
+
+Capital letters, single spaces, nothing before or after it. This one phrase approves C1, C2 and C3 together; there is no second
+question.
+
+**If anything is wrong, or you are not sure: press Enter with nothing typed.** That writes nothing and ends with `exit=2`. Doing nothing for 120 seconds
+gives the same result.
+
+### 5. Expected output after the phrase
+
+| # | Line | What must be true |
+| --- | --- | --- |
+| 29-34 | `C1 bootstrap Competitions: created 1, existing 0, rejected 0, conflicted 0`, then `Seasons` 1, `Teams` 20, `Matches` 380, `Memberships` 20, `Mappings` 402 | the same numbers as rows 21 to 26 |
+| 35 | `C1 bootstrap: committed` | **from here the database is no longer empty** |
+| 36 | `scope: competition mappings 1, season mappings 1, team mappings 20 (in season 20), match mappings 380 (in season 380), state rows 0` | exact |
+| 37 | `C2 state row: inserted (generation 0)` | exact |
+| 38 | `capture age before C3: <n> s (limit before the first write 600.000 s)` | information only; after C1 the tool does not stop on age |
+| 39 | `handles: state <guid>, batch <guid>, key p5-trial-<UTC time>-<8 hex>, fingerprint <64 hex>` | printed before C3. These are IDs, not secrets. The recovery and section 7 need them |
+| 40 | `C3 combined session: Published` | exact. **This is the result** |
+| 41 | `state: batch published (generation 1)` | exact |
+| 42 | `recovery: none; verify in P5-7` | exact |
+| 43 | `exit=0` | added by the block |
+
+One extra line is possible between 40 and 41: `C3 connection: committed; close failed`. The batch is committed and the run is a success. Do not rerun.
+
+The checkpoint ID is not printed, although the phase table lists it as P5-6 evidence. P5-7 reads it from the database.
+
+### 6. Stop points
+
+Find your last lines in the table, then follow its one command. **There is never a blind retry.** In every case, first copy the file
+and paste it.
+
+| Stop point | What you see at the end | Database | The one allowed command |
+| --- | --- | --- | --- |
+| **A. Before C1** | `stop: <reason>`, `state: nothing written`, `exit=1`; or `Commit not confirmed...` and `exit=2`; or `cancelled; no success is claimed`, `state: nothing written` and `exit=130` | unchanged and empty (exception: `scope_not_empty_use_ingest`, below) | **none** |
+| **B. Lost C1 response** | `C1 bootstrap: outcome unknown`, `state: unknown after C1 (bootstrap)`, `exit=3` | either still empty or the complete bootstrap. C1 is one transaction, so a part of it is not expected | **`--lookup bootstrap`** (6.1) |
+| **C. After C1, before C2** | `C1 bootstrap: committed`, then `stop: <reason>` (or `cancelled...`), `state: bootstrap committed (identities, no state row)`, `exit=1` or `130` | the bootstrap; no state row, no batch | **`--ingest --commit`** (6.3), after its own approval |
+| **D. C2 response lost** | `C2 state row: outcome unknown`, `state: identities committed; state row unknown after C2`, `exit=3` | the bootstrap, with or without the state row; no batch | **`--ingest --commit`** (6.3), after its own approval. It reads the row first and reuses it |
+| **E. After C2, C3 refused** | `C2 state row: inserted (generation 0)`, then `stop: <reason>`, `state: identities and state row at generation 0 (no batch)`, `exit=1` | the bootstrap and the state row; C3 was rolled back or never started | **`--ingest --commit`** (6.3), after its own approval and after the Tech Lead has explained the reason |
+| **F. Lost C3 response** | `C3 combined session: CommitUnknown (authoritative_batch_lookup_required)` or `CleanupUnknown (...)`, an `in-process read-only lookup...` line, `state: unknown after C3 (combined session)`, `exit=3` | the bootstrap and the state row, either at generation 0 without a batch or at generation 1 with the complete batch | **`--lookup batch`** with the printed handles (6.2) |
+| **G. No `exit=` line** | the window closed, the PC stopped or Ctrl+C was used | unknown if you had typed the phrase; otherwise unchanged | **`--lookup bootstrap`** (6.1), then the G rules below |
+
+**A, details.**
+- Before the prompt, the reasons are those of the P5-5 runbook, section 5. `would stop:` there is `stop:` here.
+- After the phrase, only these are possible: `capture_older_than_10_minutes`, `clock_earlier_than_capture`, `bootstrap_rejected` (C1 was rolled back; a `C1 bootstrap
+  conflict` line gives the code), or `target_refused`.
+- `scope_not_empty_use_ingest`: this run wrote nothing, but **the database already holds rows**. Do not follow the name of the reason. Stop and report.
+- A new `--commit` is a new window with a new approval, at least 2 minutes later. Rename nothing and delete nothing; the Tech Lead
+  gives a new file name.
+
+**C, exceptions.** In these two cases do **not** use `--ingest --commit`:
+- `mappings_incomplete_after_bootstrap`: the tool still prints the `--ingest --commit` recovery, but that run would stop again with `mappings_incomplete`. Stop and report.
+- `state_not_reusable_after_bootstrap`: another process wrote to the database. Stop and report.
+
+**E, exceptions.** Stop and report, no command: `combined_recapture_required` or `combined_alreadyapplied` (another process wrote to this scope), and
+`combined_invalidation_only_defect` (its `state:` line says that a batch was committed).
+
+**F.** The `in-process` line is information only. Even if it says `Committed`, the lookup as the reader decides.
+
+**G rules.** The file may lack its last lines, so a missing line proves nothing. Also look at the window, if it is still open. After 6.1:
+- `not committed`: nothing was written.
+- `committed`, `state rows 0`: you are at stop point C.
+- `committed`, `state rows 1`, and the `handles:` line is in the file: run 6.2 as well; its result decides.
+- `committed`, `state rows 1`, but no `handles:` line in the file: stop and report. Do not run `--ingest --commit`.
+
+#### 6.1 `--lookup bootstrap` (read-only, no provider request)
+
+Wait **2 minutes** first, so that a commit that is still running on the server can finish (the Tech Lead's margin, not a
+measured value). Check 1.2 again. Then:
+
+```powershell
+$lookup = @('--lookup', 'bootstrap'); $lookupFile = '.local/p5-6-lookup-bootstrap.txt'
+```
+
+and paste the lookup block from 2.1.
+
+| Result | Exit | Next |
+| --- | --- | --- |
+| `lookup bootstrap: committed (all identities present)...`, counts 1, 1, 20, 20, 380 | 0 | C1 is committed. Continue as stop point C |
+| `lookup bootstrap: not committed (no identities)...`, all counts 0 | 4 | Nothing was written. A new `--commit` needs a new approval |
+| `lookup bootstrap: partial or unexpected...` | 5 | Stop and report. No command |
+
+#### 6.2 `--lookup batch` (read-only, no provider request)
+
+Wait 2 minutes and check 1.2, as in 6.1. These lines read the handles from the file, so you type none of them:
+
+```powershell
+$lookup = $null; $lookupFile = '.local/p5-6-lookup-batch.txt'
+$found = @(Select-String -Path .local/p5-6-commit-run.txt -Pattern '^handles: state (\S+), batch (\S+), key (\S+), fingerprint ([0-9a-f]{64})$')
+if ($found.Count -eq 1) { $g = $found[0].Matches[0].Groups; $lookup = @('--lookup', 'batch', '--state', $g[1].Value, '--key', $g[3].Value, '--fingerprint', $g[4].Value) }
+"handles found: $($found.Count)"; "$lookup"
+```
+
+Expected: `handles found: 1`, then the arguments with the same values as the `handles:` line. **If it is not 1, stop**: do not paste the lookup block. Otherwise
+paste the lookup block from 2.1.
+
+| Result | Exit | Next |
+| --- | --- | --- |
+| `batches found: 1`, `lookup batch: committed (generation 1, outcome Published); verify it in P5-7` | 0 | The run succeeded. Go to section 7. Never run C3 again |
+| `batches found: 0`, `lookup batch: not committed...` | 4 | The batch was not written. Continue as stop point E |
+| `lookup batch: conflict...` | 5 | Stop and report. No command |
+
+**When a lookup itself fails** (6.1 or 6.2): `failed; details suppressed...`, `stop: ...` and `exit=1`, or `Target refused...`. Then the question is **not
+answered**. The tool also prints `state: nothing written` or `No writes performed.` there. **That describes the lookup only, not the committed run. Ignore it.**
+Usual causes: a wrong password or the container is down. A lookup may be repeated, because it only reads.
+
+#### 6.3 `--ingest --commit` (writes; 2 provider requests; its own approval)
+
+Do not run this on the basis of this runbook alone. It needs a new approval, a quiet window (1.5), and at least 2 minutes since the last run. It
+makes a new capture; the old one is never reused. The Tech Lead gives you the full block and the expected lines with the approval. It is the
+block of section 3 with these differences:
+- `--ingest --commit` in place of `--commit`;
+- `.local/p5-6-ingest-run.txt` in place of `.local/p5-6-commit-run.txt`, everywhere in the block;
+- the phrase is `COMMIT PL 2026 TRIAL INGEST`.
+
+### 7. After a published run
+
+**7.1 You: two read-only lookups**, each in a new session as `sportstats_trial_reader`. No provider request.
+
+First the batch: run the handle lines of 6.2, then the lookup block from 2.1. Expected:
+
+```text
+mode: lookup batch (read-only, sportstats_trial_reader)
+batches found: 1
+lookup batch: committed (generation 1, outcome Published); verify it in P5-7
+exit=0
+```
+
+Then the identities:
+
+```powershell
+$lookup = @('--lookup', 'bootstrap'); $lookupFile = '.local/p5-6-lookup-bootstrap.txt'
+```
+
+and the lookup block again. Expected:
+
+```text
+mode: lookup bootstrap (read-only, sportstats_trial_reader)
+bootstrap identities: competitions 1, seasons 1, teams 20, season teams 20, matches 380, state rows 1
+lookup bootstrap: committed (all identities present); resume only with --ingest --commit, after a new approval
+exit=0
+```
+
+**Ignore the words "resume only with --ingest --commit" here.** The text is fixed. After a published batch there is nothing to resume.
+
+Last, check `leftover=0` (1.4), put the sleep setting back (1.6), and tell the Tech Lead that the files are ready.
+
+**7.2 The Tech Lead: offline, from the three files.** No connection.
+- every line of sections 4 and 5, in order, with nothing extra and nothing missing;
+- 150 finished in both lists, equal to your count; C1 counts equal to the preview counts;
+- the capture span, which goes into the P5-6 record (Q2 (a) of P5-4), and the capture age before C3;
+- the same state, key and fingerprint in the `handles:` line and in the arguments you pasted from 6.2; one batch, generation 1, `Published`;
+- then the P5-6 record, as a separate commit on your approval.
+
+**7.3 What is left for P5-7.** The lookups prove that one batch with the expected fingerprint is committed and visible to another session. They do not
+check the contents. Section 6 of the plan ("Verification and acceptance") still needs:
+
+| Checks | How | Who |
+| --- | --- | --- |
+| 1 to 5: generation, checkpoint, 380 fixtures, 20 standing rows, reconciliation, provenance | a read-only SQL contract, run as `sportstats_trial_reader`. **Not written yet** | Tech Lead writes it, you run it |
+| 6: `ReadCoreAsync` equals the calculator (exception E1) | a small read-only caller. **Not written yet** | same |
+| 7: the public gates stay closed | the offline tests | Tech Lead |
+| 8: `sportstats_test` unchanged | the P4-2 contract, and the live suite if you choose | you |
+
+P5-7 gets its own plan and approval. The checkpoint expires 24 hours after its verification time. P5-7 does not have to run before that: it may use an
+`evaluatedAtUtc` inside those 24 hours, and then records it ("Freshness and expiry definitions").
+
+### 8. Request budget
+
+| Run | Requests | Approval |
+| --- | --- | --- |
+| This committed run (`--commit`) | 5 | its own |
+| Any `--lookup` | 0 | covered by the P5-6 approval |
+| Recovery (`--ingest --commit`) | 2 | its own |
+
+Runs that use the provider are at least 2 minutes apart, from the end of one to the start of the next.
+
+### 9. Known limits
+
+- **The prompt has never been used in a real terminal.** Option D (P5-5 runbook, section 7) is not started. Wrong input, a timeout and redirected input are
+  tested on simulated consoles only, and all of them write nothing.
+- **A real lost response has never happened here.** P5-3 simulated one after a real commit, on the probe database. The recovery of C1 and C2 is tested offline only.
+- **The tool's texts are fixed**, so three of them mislead and are corrected above: the recovery line of `mappings_incomplete_after_bootstrap`, the `state: nothing
+  written` line of a failed lookup, and "resume only with" after a published run. No code is changed for this now.
