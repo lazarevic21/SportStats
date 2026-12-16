@@ -1,7 +1,10 @@
 # Recent Form Priority 5: controlled live capture and manual ingestion plan
 
 Date: 2026-12-13. Worktree `.local/complete-standings`, branch `phase/complete-standings`, HEAD `a764976`.
-Status: **P5-0 decisions recorded 2026-12-13 (see "P5-0 record" at the end): D-P5-1..8 all (a), D-P5-4 trial values
+Status 2026-12-16: **P5-0 to P5-7 are done; P5-8 is recorded at the end of this document; P5-9 is prepared in
+`docs/recent-form-priority-5-p5-9-runbook.md` and not run.** The status below is the original one, kept as written.
+
+Original status: **P5-0 decisions recorded 2026-12-13 (see "P5-0 record" at the end): D-P5-1..8 all (a), D-P5-4 trial values
 accepted, provisional flag (a). P5-1 is defined but not started; it needs the user's separate go-ahead.** This document
 authorizes nothing by itself. Every phase below
 stops for the user's approval. No code, script, role, grant, database or gate has changed while writing it.
@@ -517,8 +520,8 @@ Each phase stops for the user's approval. The Tech Lead is the only writer of co
 | P5-4 | Tool code (with T1), the two production changes from D-P5-3, plus **I1** from D-P5-8 and the C1 regression tests; offline tests (fakes, no provider, no DB); review | Tech Lead (+ backend and security review) | No | No | Build 0/0; offline suite green; gates-unchanged tests pass; diff review |
 | P5-5 (done 2026-12-16) | Dry run: `--preview` captures 5 requests, plans the bootstrap, builds the coverage request, runs CoverageValidator in memory; no commit | User, in their terminal, with no PL match in play | No (read-only transactions) | Yes, 5 | Sanitized counts only, no team names and no payload: fixtures per provider status; SCHEDULED and POSTPONED with and without `utcDate`; duration presence (absent / null / REGULAR / other) per status; CANCELLED and SUSPENDED counts; bootstrap plan counts; coverage verdict. The last line is exactly one of `committed run would pass` or `committed run would stop: <reason codes>` |
 | P5-6 (done 2026-12-16) | The one committed run: bootstrap, then the state row, then the combined ingest, each with its typed confirmation | User, in their terminal | Yes, trial database | Yes, 5 | Tool outcome `Published`, generation 1, checkpoint ID, batch ID |
-| P5-7 | Read-only verification from fresh sessions as `sportstats_trial_reader` | User runs it; Tech Lead prepares the read-only queries and contract | No (`BEGIN READ ONLY ... ROLLBACK`) | No | Every acceptance check below PASS |
-| P5-8 | Record the results and the remaining unverified list; update the delivery-plan status line | Tech Lead | No | No | Docs updated; commit on approval |
+| P5-7 (done 2026-12-16) | Read-only verification from fresh sessions as `sportstats_trial_reader` | User runs it; Tech Lead prepares the read-only queries and contract | No (`BEGIN READ ONLY ... ROLLBACK`) | No | Every acceptance check below PASS |
+| P5-8 (recorded 2026-12-16) | Record the results and the remaining unverified list; update the delivery-plan status line | Tech Lead | No | No | Docs updated; commit on approval |
 
 **Inside P5-6:**
 - If the bootstrap commits and the ingest then fails, stop and use D-P5-7.
@@ -1461,6 +1464,9 @@ connected to nothing and compared the paste with the expected result. Credential
 - KI-1 (flaky `ApiStartupTests`) remains open as a separate follow-up.
 
 ## P5-9 plan (added 2026-12-14): show the trial data locally
+
+**Answered 2026-12-16:** D-P5-9-1 (a), D-P5-9-2 (b) and D-P5-9-3 (a) with the committed proxy variant. The scripts and steps are in
+`docs/recent-form-priority-5-p5-9-runbook.md`; where the two differ, the runbook applies.
 
 **Plan only.** Nothing here is written, run or approved yet beyond adding the phase. It comes after P5-7 has verified
 the trial batch, and it must finish before the trial database is dropped (P5-8 retention). It is local-only: no
@@ -3451,7 +3457,7 @@ Not verified by either review: any execution on PostgreSQL, and the live schema 
 
 ## P5-7 runbook, 2026-12-16: read-only verification
 
-Status: written, **not approved and not run**. Every step only reads the databases; step 2 also puts two files in a temporary folder of the container. There is no provider request, so there is no quiet window and no 2-minute rule.
+Status: **approved and run by the user on 2026-12-16**; the result is in "P5-7 record" below. Every step only reads the databases; step 2 also puts two files in a temporary folder of the container. There is no provider request, so there is no quiet window and no 2-minute rule.
 
 You run it in one normal PowerShell window, from the worktree root (`.local/complete-standings`).
 
@@ -3614,3 +3620,57 @@ Then tell the Tech Lead that the three files are ready: `.local/p5-7-contract.tx
 ### 6. What the Tech Lead does then
 
 Reads the three files line by line, reruns the offline tests for check 7, and writes the P5-7 record for your approval. P5-8 follows.
+
+## P5-7 record, 2026-12-16: passed
+
+The user approved and ran the runbook above once, at HEAD `aad52a7df20c51aee663473c9f8b28931ef0a6c3`, between 18:56 and 18:58 local time. The Tech Lead read the three
+output files line by line and connected to nothing.
+
+| Check (section 6) | Evidence | Result |
+| --- | --- | --- |
+| 1 to 5 | `.local/p5-7-contract.txt`: rows 1 to 19 `PASS`, `99|OVERALL|PASS`, `exit=0`, in two separate sessions; the two outputs are identical | PASS |
+| 6 | `.local/p5-7-lookups.txt`: calculator and `ReadCoreAsync` both 20 teams and 100 results, `different 0`, `equal`, `exit=0`, twice | PASS |
+| 7 | offline tests rerun by the Tech Lead after the run: build 0 warnings, 0 errors; UnitTests 2223 passed, IntegrationTests 447 passed | PASS |
+| 8 | `.local/p5-7-p4-2-contract.txt`: rows 1 to 14 `t`, OVERALL `t`, `exit=0`. The optional live suite was skipped | PASS (contract only) |
+
+**Facts from the database:**
+- One batch, `Published`, generation 0 to 1, with the four handles of the P5-6 record. Checkpoint `fd9ea769-68f5-43cd-8aa2-01490a6f7ac1`, complete and reconciled; it is the
+  current checkpoint and the manifest baseline.
+- 20 teams, 380 fixtures, 380 versions, 380 distinct pairs, 380 match mappings. FINISHED 150, TIMED 230, SCHEDULED 0, POSTPONED 0.
+- One standings snapshot with 20 rows. All 20 reconcile with the finished versions. No team has points different from `3W + D`.
+- Window 2026-12-16T17:31:02Z to 2026-12-17T17:31:02Z. The reader was evaluated at 18:31:02Z.
+- The two lookups left open in P5-6 (step 7.1) both say `committed`: 1 competition, 1 season, 20 teams, 20 season teams, 380 matches, 1 state row.
+
+**Reported by the user, not in a file:** every line of step 1; both hashes `True` and `OK`; `leftover=0`; `gone=1`.
+
+**E1 is used up.** It covered P5-7 only. Any further `--lookup recent-form` or other use of `ReadCoreAsync` on real data needs a new approval.
+
+## P5-8 record, 2026-12-16: Priority 5 results and what stays unverified
+
+**Result.** One controlled live capture was ingested by hand, committed and verified by reading it back. All eight checks of section 6 pass; check 5 with the endpoint
+label, the query year and the profile in place of the request paths (accepted by the user). The delivery-plan status line is updated. Every gate is still closed.
+
+**Still unverified after Priority 5:**
+
+| # | What | Where it belongs |
+| --- | --- | --- |
+| 1 | A second batch on real data: corrections, supersession, invalidation, a stale rejection. Generation 2 and stale rejection were proven with synthetic data only (P5-3) | Priority 6 |
+| 2 | Freshness expiry and a provider outage on the verified path. The trial window closes on 2026-12-17 at 17:31:02Z; nothing has read it after that | Priority 6 |
+| 3 | Statuses that did not occur: SCHEDULED, POSTPONED, IN_PLAY, PAUSED, SUSPENDED, CANCELLED, AWARDED; fixtures without a kickoff. They are covered offline only | Priority 6 |
+| 4 | A real points adjustment. None exists in this batch, so the listing in row 20 has never shown one | Priority 6 |
+| 5 | `CommitUnknown` in the tool, a real network loss, a server restart, a contender blocked on the lock | Priority 6 |
+| 6 | Whether the provider's data is true. Only agreement between its two resources and our storage is proven | not provable here |
+| 7 | The direct contents of `football.teams` and `football.matches` (names, bootstrap statuses and scores). P5-7 checked them indirectly | P5-9 shows them |
+| 8 | That the contract fails when it should. It has only run on good data | open |
+| 9 | The live suite after P5-6 (102 tests on `sportstats_test`). Skipped by the user; the P4-2 contract passes | optional |
+| 10 | The P5-6 section 1 outputs and the restored sleep setting were never reported | the user |
+
+**Decisions (user, 2026-12-16):**
+1. **Open: store the full request paths on the batch?** To decide before the next ingestion. It would be a production change.
+2. **Decided: keep `--lookup recent-form` in the tool until the trial database is dropped.** It can only read, it needs the reader password, and any use needs a new
+   approval.
+3. **Open: cleanup.** Dropping `sportstats_ingest_trial`, dropping `sportstats_commit_probe` and dropping the roles are separate approvals. P5-9 needs the trial database, so that
+   drop comes after P5-9. The probe is used up and no longer needed.
+4. KI-1 (the flaky `ApiStartupTests`) and the minors of the P5-7 review stay open.
+
+**Next: P5-9**, in `docs/recent-form-priority-5-p5-9-runbook.md`.

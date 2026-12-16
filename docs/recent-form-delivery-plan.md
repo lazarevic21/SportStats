@@ -276,6 +276,8 @@ PostgreSQL runtime verification; D requires authorization or policy decisions.
 
 Status 2026-12-13: Priority 4 verified on `sportstats_test` inside rolled-back transactions (102/102 `PostgreSQLLive`). Real-commit visibility and `CommitUnknown` recovery remain unverified; see `recent-form-priority-4-runtime-verification-plan.md` (P4-4 and P4-6 records). Gates stay closed.
 
+Status 2026-12-16: Priority 5 verified. One controlled live capture of PL 2026/27 was ingested by hand and committed to the disposable database `sportstats_ingest_trial`: 380 fixtures, 150 finished, 20 reconciled standings rows, generation 1. It was then verified read-only, reader output included. Real-commit visibility and `CommitUnknown` recovery, unverified in the line above, were verified on 2026-12-14 with synthetic data in P5-3. Corrections, freshness expiry, outages and a second real batch remain unverified (Priority 6); the full list is in the P5-8 record of `recent-form-priority-5-controlled-capture-plan.md`. Gates stay closed, and public Recent Form stays `unavailable`.
+
 The exact next coding slice is priority 1 after its small policy decisions. The
 runtime-access blocker need not prevent offline model work, but it prevents claims
 of durable correctness, deployment readiness or feature activation.
