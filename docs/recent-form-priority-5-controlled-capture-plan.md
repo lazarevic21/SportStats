@@ -1,8 +1,8 @@
 # Recent Form Priority 5: controlled live capture and manual ingestion plan
 
 Date: 2026-12-13. Worktree `.local/complete-standings`, branch `phase/complete-standings`, HEAD `a764976`.
-Status 2026-12-16: **P5-0 to P5-7 are done; P5-8 is recorded at the end of this document; P5-9 is prepared in
-`docs/recent-form-priority-5-p5-9-runbook.md` and not run.** The status below is the original one, kept as written.
+Status 2026-12-17: **P5-0 to P5-9 are done.** The P5-8 and P5-9 records are at the end of this document; the P5-9 steps are in
+`docs/recent-form-priority-5-p5-9-runbook.md`. The status below is the original one, kept as written.
 
 Original status: **P5-0 decisions recorded 2026-12-13 (see "P5-0 record" at the end): D-P5-1..8 all (a), D-P5-4 trial values
 accepted, provisional flag (a). P5-1 is defined but not started; it needs the user's separate go-ahead.** This document
@@ -3660,7 +3660,7 @@ label, the query year and the profile in place of the request paths (accepted by
 | 4 | A real points adjustment. None exists in this batch, so the listing in row 20 has never shown one | Priority 6 |
 | 5 | `CommitUnknown` in the tool, a real network loss, a server restart, a contender blocked on the lock | Priority 6 |
 | 6 | Whether the provider's data is true. Only agreement between its two resources and our storage is proven | not provable here |
-| 7 | The direct contents of `football.teams` and `football.matches` (names, bootstrap statuses and scores). P5-7 checked them indirectly | P5-9 shows them |
+| 7 | The direct contents of `football.teams` and `football.matches` (names, bootstrap statuses and scores). P5-7 checked them indirectly | shown in P5-9 (see its record) |
 | 8 | That the contract fails when it should. It has only run on good data | open |
 | 9 | The live suite after P5-6 (102 tests on `sportstats_test`). Skipped by the user; the P4-2 contract passes | optional |
 | 10 | The P5-6 section 1 outputs and the restored sleep setting were never reported | the user |
@@ -3674,3 +3674,51 @@ label, the query year and the profile in place of the request paths (accepted by
 4. KI-1 (the flaky `ApiStartupTests`) and the minors of the P5-7 review stay open.
 
 **Next: P5-9**, in `docs/recent-form-priority-5-p5-9-runbook.md`.
+
+## P5-9 record, 2026-12-17: passed
+
+The user approved and ran parts A and B of the runbook once each, at HEAD `9dff2fdea9b5b370357cf42fb78b49730c0b978c` (API) and
+`e3b5066de76b6d94cf7bd1e2e4220fb6e6031c12` (frontend). Part B started only after the Tech Lead had read the part A contracts. The Tech Lead read the three output files and
+connected to nothing.
+
+**Result.** The trial data is visible locally, through the read API and in the frontend. The API used the new role `sportstats_trial_api`, which can only read 7 tables.
+
+| Step | Evidence | Result |
+| --- | --- | --- |
+| A3 to A5, contracts | `.local/p5-9-contracts.txt`: five runs, each `exit=0`. Isolation contract 10 of 10, twice; API grants 12 of 12 (`observed=10 missing= extra=`); P5 grants 16 of 16 (`observed=60 expected=60 missing= extra=`); P4-2 grants 14 of 14 | PASS |
+| B2, API | `.local/p5-9-api-log.txt`: one `Now listening on`, `http://localhost:5080`, Development | PASS |
+| B3, API check | `.local/p5-9-api-check.txt`: all nine lines as expected | PASS |
+| B3, role | `sportstats_trial_api` with 1 connection | PASS (user's report) |
+| B4, frontend | Competitions page and scores page with `?source=api` | PASS with one deviation (user's report) |
+
+**Facts from the API check:** 1 competition (PL), 1 season (2026), 20 teams, 380 distinct matches on 4 pages. 150 are finished, all with a score; 230 are scheduled, none with a
+score. 20 standings rows, all with statistics. Points, coverage and freshness are `unverified`. Recent form is closed for 20 of 20 teams.
+
+**Facts from the log:**
+- 87 requests, all `GET`, all finished. 85 answered 200. The other two are a browser opening the API root and its icon, which answered 404; the API has no page there.
+- No warning, error or exception. The 84 logged database commands are all `SELECT`, on the 7 granted tables only.
+- The word "password" does not occur in the log.
+- 71 requests are the scores page: one per day opened, some days more than once. The log has no shutdown lines, because `Ctrl+C` through `Tee-Object` cuts the output.
+
+**Reported by the user, not in a file:** A1, A2, the exits of A3 and A4, the three settings and `\password` without a message in A6, `gone=1`; all lines of B1; in B4 the API
+banner, one competition, one season, 20 standings rows, matches in pages of 20, the snapshot of 16/12/2026 at about 17:31 UTC, the unverified labels, a dash for recent form on
+every team, and the matches of a chosen day; `leftover=0` and `listening=0` in B5.
+
+**Deviation:** in B4 the PowerShell execution policy blocked `npm.ps1`. The user ran `npm.cmd run dev -- --port 5173 --strictPort` instead. That is the same command through
+another launcher, and no system setting was changed.
+
+**Follow-ups (recorded, not done; each needs approval):**
+1. **Runbook:** use `npm.cmd` instead of `npm` on Windows (step B4).
+2. **Frontend:** it opens in demo mode by default, so real data needs `?source=api` in the address or "Saved API data" in the "Data source" list. Whether API mode should become the
+   default is a product decision. Related, found in the code and the log: in API mode the scores page still opens on the fixed demo date, 23 October 2026, not on today.
+
+**What P5-9 does not prove:**
+- Whether the names, kickoffs and scores are true. They were shown, not compared with an independent source.
+- Any write, refresh or public use. The data is the capture of 16 December and does not change. Every gate is still closed.
+- The rollback and drop scripts (5 and 6). They have never been executed.
+
+**What exists now:** the role `sportstats_trial_api`, with its password and 10 grants, and the trial database. They stay until the user approves their removal, in the order given in
+the runbook ("After P5-9"). Both P5-9 approvals are used up; another run needs a new one.
+
+**Open after Priority 5:** the request-path question and the cleanup (P5-8 decisions 1 and 3), and the two follow-ups above. Next in the delivery plan is Priority 6, which needs
+its own plan and approval.

@@ -1,6 +1,7 @@
 # Recent Form Priority 5, P5-9: show the trial data locally
 
-Date: 2026-12-16. Status: **prepared (P5-9a); nothing in it has been run.** The plan is in
+Date: 2026-12-16. Status 2026-12-17: **parts A and B were run once and passed; both approvals are used up.** The result is in the "P5-9 record" of the plan. The text below is
+kept as it was used. Known correction for a later run: on Windows use `npm.cmd` in B4. Scripts 5 and 6 have not been run. The plan is in
 `docs/recent-form-priority-5-controlled-capture-plan.md`, "P5-9 plan".
 
 You run every step yourself. The Tech Lead connects to nothing. There is no provider request and no write to any table.
